@@ -11,6 +11,7 @@ import com.shusheng.cobblemarket.currency.CustomShopState
 import com.shusheng.cobblemarket.currency.CustomShopType
 import com.shusheng.cobblemarket.currency.DEFAULT_CLAIM_HOURS
 import com.shusheng.cobblemarket.currency.MAX_COOLDOWN_HOURS
+import com.shusheng.cobblemarket.currency.MAX_GACHA_PRICE
 import com.shusheng.cobblemarket.currency.MarketCurrency
 import com.shusheng.cobblemarket.currency.customShopCurrencyText
 import com.shusheng.cobblemarket.currency.customShopTypeText
@@ -27,6 +28,8 @@ import com.shusheng.cobblemarket.network.RequestOpenCustomShopPayload
 import com.shusheng.cobblemarket.network.ResetCustomShopClaimPayload
 import com.shusheng.cobblemarket.network.ResetCustomShopCooldownPayload
 import com.shusheng.cobblemarket.network.SetCustomShopCooldownPayload
+import com.shusheng.cobblemarket.network.SetCustomShopGachaPricePayload
+import com.shusheng.cobblemarket.network.SetCustomShopTenPullPayload
 import com.shusheng.cobblemarket.network.SetCustomShopDiscountPayload
 import com.shusheng.cobblemarket.network.SetCustomShopEnabledPayload
 import com.shusheng.cobblemarket.network.SetCustomShopTypePayload
@@ -70,9 +73,12 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
 
     private enum class Mode { LIST, PICK }
     private enum class Dialog {
-        NONE, CREATE, RENAME, DELETE, DETAIL, SET_COOLDOWN, CONFIRM_RESET_COOLDOWN, CONFIRM_RESET_CLAIM
+        NONE, CREATE, RENAME, DELETE, DETAIL, SET_COOLDOWN, SET_GACHA_PRICE,
+        CONFIRM_RESET_COOLDOWN, CONFIRM_RESET_CLAIM
     }
-    private enum class Pending { CREATE, RENAME, TYPE, ENABLE, DELETE, COOLDOWN, RESET_COOLDOWN, RESET_CLAIM }
+    private enum class Pending {
+        CREATE, RENAME, TYPE, ENABLE, DELETE, COOLDOWN, GACHA_PRICE, RESET_COOLDOWN, RESET_CLAIM
+    }
 
     private var mode = Mode.LIST
     private var dialog = Dialog.NONE
@@ -101,15 +107,19 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
     private var createCurrency = MarketCurrency.PRIMARY
     private var createMode = CustomShopMode.NORMAL
     private var createHoursText = DEFAULT_CLAIM_HOURS.toString()
-    /** 建店时的整店购买冷却（小时）；留空 = 不开（仅普通购买店） */
+    /** 建店时的整店购买冷却（小时）；留空 = 不开（普通购买店 / 抽奖店） */
     private var createCooldownText = ""
-    /** 建店时的商品各自冷却（小时）；留空 = 不开（仅普通购买店） */
+    /** 建店时的商品各自冷却（小时）；留空 = 不开（仅普通购买店；抽奖店的档位冷却已移除） */
     private var createItemCooldownText = ""
+    /** 建店时的每次抽奖价格（0 = 免费；仅抽奖店） */
+    private var createGachaPriceText = ""
     private var renameName = ""
     /** 详情页「设置冷却」的整店输入（小时；留空 = 0 = 不开） */
     private var cooldownText = ""
     /** 详情页「设置冷却」的商品各自输入（小时；留空 = 0 = 不开） */
     private var itemCooldownText = ""
+    /** 详情页「抽奖价格」输入（0 / 留空 = 免费；仅抽奖店，2026-11-29） */
+    private var gachaPriceText = ""
     private var dialogError: Text? = null
 
     private var createIdField: TextFieldWidget? = null
@@ -117,9 +127,14 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
     private var createHoursField: TextFieldWidget? = null
     private var createCooldownField: TextFieldWidget? = null
     private var createItemCooldownField: TextFieldWidget? = null
+    private var createGachaPriceField: TextFieldWidget? = null
     private var renameField: TextFieldWidget? = null
     private var cooldownField: TextFieldWidget? = null
     private var itemCooldownField: TextFieldWidget? = null
+    private var gachaPriceField: TextFieldWidget? = null
+    /** 详情弹窗的**状态类按钮**（文字随缓存变化；不重建弹窗时由 [onListData] 手动 setMessage 刷新） */
+    private var detailTenPullButton: NineSliceButton? = null
+    private var detailToggleButton: NineSliceButton? = null
 
     // ── 详情页「卡片购买折扣」两个内联输入框（2026-10-28，放在返回按钮左右两侧）──
     private var discountPurpleField: TextFieldWidget? = null
@@ -174,9 +189,11 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
         createHoursField = null
         createCooldownField = null
         createItemCooldownField = null
+        createGachaPriceField = null
         renameField = null
         cooldownField = null
         itemCooldownField = null
+        gachaPriceField = null
         discountPurpleField = null
         discountBlackField = null
         manageW = maxOf(44, textRenderer.getWidth(Text.translatable("cobblemarket.shop_admin.manage").string) + 12)
@@ -276,6 +293,26 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
         openDialog(Dialog.SET_COOLDOWN)
     }
 
+    /** 详情页「抽奖价格」：打开一个输入窗（只有抽奖店有这个入口；2026-11-29） */
+    private fun openGachaPriceDialog() {
+        val shop = CustomShopAdminCache.shop(detailShopId) ?: return
+        gachaPriceText = shop.gachaPrice.takeIf { it > 0L }?.toString().orEmpty()
+        openDialog(Dialog.SET_GACHA_PRICE)
+    }
+
+    private fun sendGachaPrice() {
+        val raw = gachaPriceText.trim()
+        val price = if (raw.isEmpty()) 0L else raw.toLongOrNull()
+        if (price == null || price !in 0L..MAX_GACHA_PRICE) {
+            dialogError = Text.translatable("cobblemarket.shop.err.invalid_price")
+            playFailSound()
+            return
+        }
+        dialogError = null
+        pending = Pending.GACHA_PRICE
+        sendToServer(SetCustomShopGachaPricePayload(detailShopId, price))
+    }
+
     private fun sendCooldown() {
         val raw = cooldownText.trim()
         val hours = if (raw.isEmpty()) 0 else raw.toIntOrNull()
@@ -284,12 +321,19 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
             playFailSound()
             return
         }
-        val rawItem = itemCooldownText.trim()
-        val itemHours = if (rawItem.isEmpty()) 0 else rawItem.toIntOrNull()
-        if (itemHours == null || itemHours !in 0..MAX_COOLDOWN_HOURS) {
-            dialogError = Text.translatable("cobblemarket.shop.err.invalid_cooldown", rawItem)
-            playFailSound()
-            return
+        // 抽奖店只有整店冷却（档位冷却已移除，2026-11-29）：第二项不发
+        val gacha = CustomShopMode.fromId(CustomShopAdminCache.shop(detailShopId)?.mode) == CustomShopMode.GACHA
+        val itemHours = if (gacha) {
+            0
+        } else {
+            val rawItem = itemCooldownText.trim()
+            val parsed = if (rawItem.isEmpty()) 0 else rawItem.toIntOrNull()
+            if (parsed == null || parsed !in 0..MAX_COOLDOWN_HOURS) {
+                dialogError = Text.translatable("cobblemarket.shop.err.invalid_cooldown", rawItem)
+                playFailSound()
+                return
+            }
+            parsed
         }
         dialogError = null
         pending = Pending.COOLDOWN
@@ -368,6 +412,7 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
             Dialog.CREATE -> minOf(360, width - 40).coerceAtLeast(260)
             Dialog.RENAME -> minOf(320, width - 40).coerceAtLeast(240)
             Dialog.SET_COOLDOWN -> minOf(300, width - 40).coerceAtLeast(230)
+            Dialog.SET_GACHA_PRICE -> minOf(300, width - 40).coerceAtLeast(230)
             Dialog.CONFIRM_RESET_COOLDOWN, Dialog.CONFIRM_RESET_CLAIM ->
                 minOf(340, width - 40).coerceAtLeast(260)
             Dialog.DELETE -> minOf(340, width - 40).coerceAtLeast(260)
@@ -375,17 +420,28 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
             Dialog.NONE -> 0
         }
         val h = when (kind) {
-            // ID / 名字 / 模式 / 出售类型 / 货币或领取周期 / 普通店的整店冷却 + 商品各自冷却 各一行
-            Dialog.CREATE -> 328
+            // ID / 名字 / 模式 / 出售类型 / 货币或领取周期 / 抽奖价格（仅抽奖）/
+            // 整店冷却 + 商品各自（档位）冷却 各一行 —— 统一按最高的一档放，
+            // ⚠ 不能超过 360（1080p / S3 档的逻辑高度，项目底线 640×360）
+            Dialog.CREATE -> 360
             Dialog.RENAME -> 120
-            // 两行输入（整店 / 商品各自）+ 错误行 + 按钮行
-            Dialog.SET_COOLDOWN -> 170
+            // 两行输入（整店 / 商品各自）+ 错误行 + 按钮行；抽奖店只剩整店一行 ⇒ 矮一档
+            Dialog.SET_COOLDOWN -> {
+                val gacha = CustomShopMode.fromId(CustomShopAdminCache.shop(detailShopId)?.mode) == CustomShopMode.GACHA
+                if (gacha) 130 else 170
+            }
+            // 单行输入 + 标题 / 提示 / 错误行 + 按钮行
+            Dialog.SET_GACHA_PRICE -> 130
             Dialog.DELETE -> 130
             Dialog.CONFIRM_RESET_COOLDOWN -> 130
             Dialog.CONFIRM_RESET_CLAIM -> 130
             // 信息行变多（领取店多一行周期）时弹窗跟着长高，底部按钮才不会压到类型行；
-            // 详情页底部**恒为三排**：动作按钮 2 排（普通店 / 领取店各 6 枚）+ 居中的返回按钮 1 排 ⇒ 统一留 100
-            Dialog.DETAIL -> maxOf(200, detailTypeRowY(0) + 100)
+            // 详情页底部：动作按钮排 + 居中的返回按钮 1 排 —— 普通 / 领取店 2 排动作 ⇒ 留 100；
+            // 抽奖店多一枚「抽奖价格」⇒ 3 排动作，多留 20（2026-11-29）
+            Dialog.DETAIL -> {
+                val gacha = CustomShopMode.fromId(CustomShopAdminCache.shop(detailShopId)?.mode) == CustomShopMode.GACHA
+                maxOf(200, detailTypeRowY(0) + if (gacha) 120 else 100)
+            }
             Dialog.NONE -> 0
         }
         return intArrayOf((width - w) / 2, (height - h) / 2, w, h)
@@ -399,9 +455,9 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
      * 行高 11、文字高 8：最后一行底 = `30 + (lines-1)*11 + 8`，标签放在它下面 4px、按钮再下 12px。
      */
     private fun detailTypeLabelLocalY(): Int {
-        // ID / 状态 / 货币 / 模式 / [领取周期] 或 [整店冷却 + 商品各自冷却] / 商品 / NPC / 名单
-        // 领取店 8 行；普通店多一行「商品各自冷却」= 9 行
-        val normalShop = CustomShopAdminCache.shop(detailShopId)?.mode == CustomShopMode.NORMAL.id
+        // ID / 状态 / 货币 / 模式 / [领取周期] 或 [整店冷却 + 商品各自（档位）冷却] / 商品 / NPC / 名单
+        // 领取店 8 行；普通店与抽奖店都多一行冷却 = 9 行
+        val normalShop = CustomShopAdminCache.shop(detailShopId)?.mode != CustomShopMode.CLAIM.id
         val lines = if (normalShop) 9 else 8
         val infoBottom = 30 + (lines - 1) * 11 + 8
         return maxOf(94, infoBottom + 4)
@@ -460,8 +516,19 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                     setPlaceholder(Text.translatable("cobblemarket.shop_admin.create.claim_hours_hint"))
                     addSelectableChild(this); addDrawableChild(this)
                 }
-                // 普通购买店的整店冷却 / 商品各自冷却（领取店不显示：它有自己的领取周期）
-                createCooldownField = TextFieldWidget(textRenderer, dx + 16, dy + 226, dw - 32, 16, Text.literal("")).apply {
+                // 抽奖店：每次抽奖价格（0 / 留空 = 免费）
+                createGachaPriceField = TextFieldWidget(textRenderer, dx + 16, dy + 226, dw - 32, 16, Text.literal("")).apply {
+                    setMaxLength(10)
+                    text = createGachaPriceText
+                    setChangedListener {
+                        createGachaPriceText = it.filter(Char::isDigit)
+                        if (it != createGachaPriceText) text = createGachaPriceText
+                    }
+                    setPlaceholder(Text.translatable("cobblemarket.shop_admin.create.gacha_price_hint"))
+                    addSelectableChild(this); addDrawableChild(this)
+                }
+                // 普通购买店 / 抽奖店的整店冷却与商品各自（档位）冷却（领取店不显示：它有自己的领取周期）
+                createCooldownField = TextFieldWidget(textRenderer, dx + 16, dy + 262, dw - 32, 16, Text.literal("")).apply {
                     setMaxLength(5)
                     text = createCooldownText
                     setChangedListener {
@@ -472,7 +539,7 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                     setTooltip(Tooltip.of(Text.translatable("cobblemarket.shop_admin.cooldown.shop_tip")))
                     addSelectableChild(this); addDrawableChild(this)
                 }
-                createItemCooldownField = TextFieldWidget(textRenderer, dx + 16, dy + 262, dw - 32, 16, Text.literal("")).apply {
+                createItemCooldownField = TextFieldWidget(textRenderer, dx + 16, dy + 298, dw - 32, 16, Text.literal("")).apply {
                     setMaxLength(5)
                     text = createItemCooldownText
                     setChangedListener {
@@ -506,22 +573,51 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                 )
             }
 
+            Dialog.SET_GACHA_PRICE -> {
+                gachaPriceField = TextFieldWidget(textRenderer, dx + 16, dy + 46, dw - 32, 16, Text.literal("")).apply {
+                    setTextPredicate { s -> s.length <= 10 && s.all { it.isDigit() } }
+                    text = gachaPriceText
+                    setChangedListener { gachaPriceText = it }
+                    // ⚠ 不设占位符：窗口上方已有一行「留空 = 免费」的字段说明，
+                    //   占位符用同一词条会重复显示成两个「留空 = 免费」（2026-11-29 用户报）
+                    addSelectableChild(this); addDrawableChild(this)
+                }
+                addDialogPairButtons(
+                    dx, buttonY, dw,
+                    Text.translatable("cobblemarket.shop_admin.rename.confirm"), { sendGachaPrice() },
+                    Text.translatable("cobblemarket.shop_admin.cancel"), { closeDialog() }
+                )
+            }
+
             Dialog.SET_COOLDOWN -> {
+                // 整店冷却的措辞按模式选（抽奖店不是"购买"）；抽奖店没有第二项（档位冷却已移除）
+                val gachaCooldown =
+                    CustomShopMode.fromId(CustomShopAdminCache.shop(detailShopId)?.mode) == CustomShopMode.GACHA
                 cooldownField = TextFieldWidget(textRenderer, dx + 16, dy + 42, dw - 32, 16, Text.literal("")).apply {
                     setTextPredicate { s -> s.length <= 5 && s.all { it.isDigit() } }
                     text = cooldownText
                     setChangedListener { cooldownText = it }
                     setPlaceholder(Text.translatable("cobblemarket.shop_admin.cooldown.shop_hint"))
-                    setTooltip(Tooltip.of(Text.translatable("cobblemarket.shop_admin.cooldown.shop_tip")))
+                    setTooltip(
+                        Tooltip.of(
+                            Text.translatable(
+                                if (gachaCooldown) "cobblemarket.shop_admin.cooldown.gacha_shop_tip"
+                                else "cobblemarket.shop_admin.cooldown.shop_tip"
+                            )
+                        )
+                    )
                     addSelectableChild(this); addDrawableChild(this)
                 }
-                itemCooldownField = TextFieldWidget(textRenderer, dx + 16, dy + 78, dw - 32, 16, Text.literal("")).apply {
-                    setTextPredicate { s -> s.length <= 5 && s.all { it.isDigit() } }
-                    text = itemCooldownText
-                    setChangedListener { itemCooldownText = it }
-                    setPlaceholder(Text.translatable("cobblemarket.shop_admin.cooldown.item_hint"))
-                    setTooltip(Tooltip.of(Text.translatable("cobblemarket.shop_admin.cooldown.item_tip")))
-                    addSelectableChild(this); addDrawableChild(this)
+                // 商品各自冷却只有普通购买店有 —— 抽奖店只剩整店冷却（档位冷却已移除，2026-11-29）
+                if (!gachaCooldown) {
+                    itemCooldownField = TextFieldWidget(textRenderer, dx + 16, dy + 78, dw - 32, 16, Text.literal("")).apply {
+                        setTextPredicate { s -> s.length <= 5 && s.all { it.isDigit() } }
+                        text = itemCooldownText
+                        setChangedListener { itemCooldownText = it }
+                        setPlaceholder(Text.translatable("cobblemarket.shop_admin.cooldown.item_hint"))
+                        setTooltip(Tooltip.of(Text.translatable("cobblemarket.shop_admin.cooldown.item_tip")))
+                        addSelectableChild(this); addDrawableChild(this)
+                    }
                 }
                 // 三枚按钮：保存 / 重置冷却（清玩家记录，需二次确认）/ 取消
                 val cooldownGap = 4
@@ -570,26 +666,54 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                 val shop = CustomShopAdminCache.shop(detailShopId) ?: run { closeDialog(); return }
                 val gap = 4
                 val btnW = (dw - 32 - gap * 2) / 3
-                // 类型三选一（放在信息区下方；信息行数会随「领取店 / 周期」变多，位置按行数让）
-                buildTypeButtons(dx + 16, detailTypeRowY(dy), dw - 32, 14, CustomShopType.fromId(shop.type)) { sendType(it) }
+                // 类型三选一（放在信息区下方；信息行数会随「领取店 / 周期」变多，位置按行数让）。
+                // 抽奖店**没有商店级类型**（由各档位单独决定）⇒ 不建按钮，render 里画一行说明
+                if (CustomShopMode.fromId(shop.mode) != CustomShopMode.GACHA) {
+                    buildTypeButtons(dx + 16, detailTypeRowY(dy), dw - 32, 14, CustomShopType.fromId(shop.type)) { sendType(it) }
+                }
+                // ⚠ 状态类按钮（开/关店、十连开关）的文字随缓存变化 —— 记下它们在 actions 里的下标，
+                //   建好后存引用，[onListData] 收到新快照时手动 setMessage（2026-11-29 用户报
+                //   「十连开关点完永远显示开」：按钮是构建时定死的 Text，不重建弹窗就不会变）
+                detailTenPullButton = null
+                detailToggleButton = null
+                var toggleIdx = -1
+                var tenPullIdx = -1
                 val actions = mutableListOf<Pair<Text, () -> Unit>>(
                     Text.translatable("cobblemarket.shop_admin.detail.open") to { sendOpen() },
                     Text.translatable("cobblemarket.shop_admin.detail.bind") to { openPicker(detailShopId) },
-                    Text.translatable("cobblemarket.shop_admin.detail.rename") to { openRenameDialog() },
+                    Text.translatable("cobblemarket.shop_admin.detail.rename") to { openRenameDialog() }
+                )
+                toggleIdx = actions.size
+                actions.add(
                     Text.translatable(
                         if (shop.enabled) "cobblemarket.shop_admin.detail.disable"
                         else "cobblemarket.shop_admin.detail.enable"
-                    ) to { sendEnabled(!shop.enabled) },
-                    Text.translatable("cobblemarket.shop_admin.detail.delete") to { openDeleteDialog() }
+                    ) to { sendEnabled(!shop.enabled) }
                 )
-                // 按店类型给对应的「立即重置」入口：普通店清购买冷却、领取店清领取周期
+                actions.add(Text.translatable("cobblemarket.shop_admin.detail.delete") to { openDeleteDialog() })
+                // 按店类型给对应的「立即重置」入口：普通店 / 抽奖店清冷却、领取店清领取周期
                 // （领取店以前没有任何重置入口，只能删店重建）
                 when (CustomShopMode.fromId(shop.mode)) {
-                    CustomShopMode.NORMAL -> actions.add(
+                    CustomShopMode.NORMAL, CustomShopMode.GACHA -> actions.add(
                         Text.translatable("cobblemarket.shop_admin.detail.cooldown") to { openCooldownDialog() }
                     )
                     CustomShopMode.CLAIM -> actions.add(
                         Text.translatable("cobblemarket.shop_admin.detail.claim_reset") to { openResetClaimConfirm() }
+                    )
+                }
+                // 抽奖店：多一枚「抽奖价格」（建店后再改单价的唯一入口，2026-11-29）；
+                // 以及「十连抽」开关（有些服务器不想提供十连 —— 2026-11-29 用户要求）
+                if (CustomShopMode.fromId(shop.mode) == CustomShopMode.GACHA) {
+                    actions.add(Text.translatable("cobblemarket.shop_admin.detail.gacha_price") to { openGachaPriceDialog() })
+                    tenPullIdx = actions.size
+                    actions.add(
+                        Text.translatable(
+                            if (shop.allowTenPull) "cobblemarket.shop_admin.detail.ten_pull_on"
+                            else "cobblemarket.shop_admin.detail.ten_pull_off"
+                        ) to {
+                            // 点击即切换（按钮文字随新快照刷新；服务端 roll 是最终判据）
+                            sendToServer(SetCustomShopTenPullPayload(detailShopId, !shop.allowTenPull))
+                        }
                     )
                 }
                 // 「关闭」**不进网格**（2026-10-27 用户报：它只是关弹窗、跟「关店」只差一个字，
@@ -603,6 +727,8 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                     val x = dx + 16 + col * (btnW + gap)
                     val y = row1 + row * (16 + gap)
                     val b = NineSliceButton(x, y, btnW, 16, label, onPress = { action() })
+                    if (i == toggleIdx) detailToggleButton = b
+                    if (i == tenPullIdx) detailTenPullButton = b
                     dialogButtons.add(b)
                     addDrawableChild(b)
                 }
@@ -766,19 +892,22 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
         }
     }
 
-    /** 创建弹窗的**商店模式**一行：普通购买 / 定期领取（建店后不可改） */
+    /** 创建弹窗的**商店模式**一行：普通购买 / 定期领取 / 抽奖（建店后不可改） */
     private fun buildModeButtons(
         x: Int, y: Int, totalW: Int, h: Int, selected: CustomShopMode,
         onPick: (CustomShopMode) -> Unit
     ) {
         val gap = 4
-        val btnW = (totalW - gap) / 2
-        listOf(CustomShopMode.NORMAL, CustomShopMode.CLAIM).forEachIndexed { i, mode ->
+        val btnW = (totalW - gap * 2) / 3
+        listOf(CustomShopMode.NORMAL, CustomShopMode.CLAIM, CustomShopMode.GACHA).forEachIndexed { i, mode ->
             val b = NineSliceButton(
                 x + i * (btnW + gap), y, btnW, h,
                 Text.translatable(
-                    if (mode == CustomShopMode.CLAIM) "cobblemarket.shop_admin.mode.claim"
-                    else "cobblemarket.shop_admin.mode.normal"
+                    when (mode) {
+                        CustomShopMode.NORMAL -> "cobblemarket.shop_admin.mode.normal"
+                        CustomShopMode.CLAIM -> "cobblemarket.shop_admin.mode.claim"
+                        CustomShopMode.GACHA -> "cobblemarket.shop_admin.mode.gacha"
+                    }
                 ),
                 { onPick(mode) }
             )
@@ -789,13 +918,33 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
         }
     }
 
-    /** 第 4 行两套控件（货币按钮 / 领取周期输入框）只切可见性，不重建界面 */
+    /** 创建窗按模式只切控件可见性，不重建界面（三种模式共用同一套字段槽位） */
     private fun updateCreateRowVisibility() {
         val claim = createMode == CustomShopMode.CLAIM
+        val gacha = createMode == CustomShopMode.GACHA
         createCurrencyButtons.forEach { (_, b) -> b.visible = !claim }
         createHoursField?.visible = claim
+        createGachaPriceField?.visible = gacha
+        // 抽奖店的**商店级类型没有意义**（精灵/物品/两者由**各档位**单独决定，2026-11-29 用户报
+        // 「建店选了类型、档位里又有一次、还互不影响」）⇒ 隐藏三按钮，标签行改成说明文案
+        createTypeButtons.forEach { (_, b) -> b.visible = !gacha }
+        // 整店冷却：普通购买店与抽奖店都有；商品各自冷却只有普通购买店有
+        // （抽奖店的「档位冷却」已移除，2026-11-29）
         createCooldownField?.visible = !claim
-        createItemCooldownField?.visible = !claim
+        createItemCooldownField?.visible = createMode == CustomShopMode.NORMAL
+        // 悬停提示跟着模式换措辞 —— 抽奖店不是"购买"，是"抽奖 / 抽中档位"
+        createCooldownField?.setTooltip(
+            Tooltip.of(
+                Text.translatable(
+                    if (gacha) "cobblemarket.shop_admin.cooldown.gacha_shop_tip"
+                    else "cobblemarket.shop_admin.cooldown.shop_tip"
+                )
+            )
+        )
+        // 商品各自冷却只有普通购买店有（抽奖店的档位冷却已移除，2026-11-29）
+        createItemCooldownField?.setTooltip(
+            Tooltip.of(Text.translatable("cobblemarket.shop_admin.cooldown.item_tip"))
+        )
     }
 
     /**
@@ -846,19 +995,20 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
             playFailSound()
             return
         }
-        // 领取周期：空白 / 非法 → 24；超出范围直接在客户端拦一下（服务端还会再判）
+        // 领取周期：空白 / 非法 → 24；0 = 仅能领取一次（新手礼包，2026-11-29 用户拍板）；
+        // 超出范围直接在客户端拦一下（服务端还会再判）
         // ⚠ 普通店用不到周期字段 —— 一律发默认值，免得切回普通模式时带着刚才输的极端值
         val hours = if (createMode == CustomShopMode.CLAIM) {
             val typed = createHoursText.toIntOrNull() ?: DEFAULT_CLAIM_HOURS
-            if (typed !in 1..com.shusheng.cobblemarket.currency.MAX_CLAIM_HOURS) {
+            if (typed !in 0..com.shusheng.cobblemarket.currency.MAX_CLAIM_HOURS) {
                 dialogError = Text.translatable("cobblemarket.shop.err.invalid_period", typed)
                 playFailSound()
                 return
             }
             typed
         } else DEFAULT_CLAIM_HOURS
-        // 普通购买店的整店冷却：留空 = 不开（0）；超出范围在客户端先拦（服务端还会再判）
-        val cooldown = if (createMode == CustomShopMode.NORMAL) {
+        // 普通购买店 / 抽奖店的整店冷却：留空 = 不开（0）；超出范围在客户端先拦（服务端还会再判）
+        val cooldown = if (createMode != CustomShopMode.CLAIM) {
             val typed = createCooldownText.trim().toIntOrNull() ?: 0
             if (typed !in 0..MAX_COOLDOWN_HOURS) {
                 dialogError = Text.translatable("cobblemarket.shop.err.invalid_cooldown", typed)
@@ -867,7 +1017,8 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
             }
             typed
         } else 0
-        // 普通购买店的商品各自冷却：同上，留空 = 不开
+        // 普通购买店 / 抽奖店的商品各自（档位）冷却：同上，留空 = 不开
+        // 商品各自冷却只有普通购买店有（抽奖店的档位冷却已移除，2026-11-29）
         val itemCooldown = if (createMode == CustomShopMode.NORMAL) {
             val typed = createItemCooldownText.trim().toIntOrNull() ?: 0
             if (typed !in 0..MAX_COOLDOWN_HOURS) {
@@ -877,13 +1028,23 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
             }
             typed
         } else 0
+        // 抽奖店：每次抽奖价格（0 / 留空 = 免费；上限与服务端一致）
+        val gachaPrice = if (createMode == CustomShopMode.GACHA) {
+            val typed = createGachaPriceText.trim().toLongOrNull() ?: 0L
+            if (typed !in 0L..MAX_GACHA_PRICE) {
+                dialogError = Text.translatable("cobblemarket.shop.err.invalid_price")
+                playFailSound()
+                return
+            }
+            typed
+        } else 0L
         dialogError = null
         pending = Pending.CREATE
         pendingCreateId = id
         sendToServer(
             CreateCustomShopPayload(
                 id, createName.trim(), createType.id, createCurrency.name, createMode.id, hours, cooldown,
-                itemCooldown
+                itemCooldown, gachaPrice
             )
         )
     }
@@ -961,8 +1122,8 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
         if (!success) {
             // 创建 / 改名 / 删除 / 详情弹窗都留着，让服主改完重试；原因同时进了聊天栏
             when (dialog) {
-                Dialog.CREATE, Dialog.RENAME, Dialog.DELETE, Dialog.DETAIL, Dialog.SET_COOLDOWN ->
-                    dialogError = payload.message
+                Dialog.CREATE, Dialog.RENAME, Dialog.DELETE, Dialog.DETAIL, Dialog.SET_COOLDOWN,
+                Dialog.SET_GACHA_PRICE -> dialogError = payload.message
                 else -> Unit
             }
             return
@@ -978,7 +1139,7 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                 openPicker(newId)
             }
             Pending.RENAME, Pending.TYPE, Pending.ENABLE, Pending.DELETE, Pending.COOLDOWN,
-            Pending.RESET_COOLDOWN, Pending.RESET_CLAIM -> closeDialog()
+            Pending.GACHA_PRICE, Pending.RESET_COOLDOWN, Pending.RESET_CLAIM -> closeDialog()
             null -> Unit
         }
     }
@@ -986,9 +1147,26 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
     /** 列表数据到达：重建行按钮；正在看的目标被删了就收掉弹窗 / 回列表 */
     fun onListData() {
         waitingForList = false
-        if (dialog == Dialog.DETAIL && CustomShopAdminCache.shop(detailShopId) == null) {
-            closeDialog()
-            return
+        if (dialog == Dialog.DETAIL) {
+            val shop = CustomShopAdminCache.shop(detailShopId)
+            if (shop == null) {
+                closeDialog()
+                return
+            }
+            // 状态类按钮的文字随新快照刷新（按钮文本是构建时定死的 —— 不重建弹窗就得手动更新，
+            // 2026-11-29 用户报「十连开关点完永远显示开」）
+            detailTenPullButton?.setMessage(
+                Text.translatable(
+                    if (shop.allowTenPull) "cobblemarket.shop_admin.detail.ten_pull_on"
+                    else "cobblemarket.shop_admin.detail.ten_pull_off"
+                )
+            )
+            detailToggleButton?.setMessage(
+                Text.translatable(
+                    if (shop.enabled) "cobblemarket.shop_admin.detail.disable"
+                    else "cobblemarket.shop_admin.detail.enable"
+                )
+            )
         }
         if (dialog == Dialog.DELETE && CustomShopAdminCache.shop(detailShopId) == null) {
             closeDialog()
@@ -1229,8 +1407,11 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
             Text.translatable(
                 "cobblemarket.shop_admin.hover.mode",
                 Text.translatable(
-                    if (CustomShopMode.fromId(shop.mode) == CustomShopMode.CLAIM) "cobblemarket.shop_admin.mode.claim"
-                    else "cobblemarket.shop_admin.mode.normal"
+                    when (CustomShopMode.fromId(shop.mode)) {
+                        CustomShopMode.NORMAL -> "cobblemarket.shop_admin.mode.normal"
+                        CustomShopMode.CLAIM -> "cobblemarket.shop_admin.mode.claim"
+                        CustomShopMode.GACHA -> "cobblemarket.shop_admin.mode.gacha"
+                    }
                 )
             ).formatted(Formatting.GRAY),
             Text.translatable("cobblemarket.shop_admin.hover.offers", shop.pokemonCount, shop.itemCount)
@@ -1239,19 +1420,33 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
         )
         // 领取店补一行周期；普通店补一行整店冷却（0 = 不开，也明确写出来，免得服主以为没这项）
         if (CustomShopMode.fromId(shop.mode) == CustomShopMode.CLAIM) {
-            lines += Text.translatable("cobblemarket.shop_admin.hover.period", shop.claimHours)
-                .formatted(Formatting.GRAY)
+            // 0 = 一次性店（新手礼包）：显示「仅可领取一次」，别写成「领取周期：0 小时」
+            lines += Text.translatable(
+                if (shop.claimHours <= 0) "cobblemarket.shop_admin.hover.period_once"
+                else "cobblemarket.shop_admin.hover.period",
+                shop.claimHours
+            ).formatted(Formatting.GRAY)
         } else {
+            // 抽奖店不是"购买"：整店冷却换抽奖措辞（档位冷却已移除，2026-11-29）
+            val gachaShop = CustomShopMode.fromId(shop.mode) == CustomShopMode.GACHA
             lines += (
-                if (shop.cooldownHours > 0)
-                    Text.translatable("cobblemarket.shop_admin.hover.cooldown", shop.cooldownHours)
-                else Text.translatable("cobblemarket.shop_admin.hover.cooldown_off")
+                when {
+                    gachaShop && shop.cooldownHours > 0 ->
+                        Text.translatable("cobblemarket.shop_admin.hover.draw_cooldown", shop.cooldownHours)
+                    gachaShop -> Text.translatable("cobblemarket.shop_admin.hover.draw_cooldown_off")
+                    shop.cooldownHours > 0 ->
+                        Text.translatable("cobblemarket.shop_admin.hover.cooldown", shop.cooldownHours)
+                    else -> Text.translatable("cobblemarket.shop_admin.hover.cooldown_off")
+                }
                 ).formatted(Formatting.GRAY)
-            lines += (
-                if (shop.itemCooldownHours > 0)
-                    Text.translatable("cobblemarket.shop_admin.hover.item_cooldown", shop.itemCooldownHours)
-                else Text.translatable("cobblemarket.shop_admin.hover.item_cooldown_off")
-                ).formatted(Formatting.GRAY)
+            // 商品各自冷却只有普通购买店有
+            if (!gachaShop) {
+                lines += (
+                    if (shop.itemCooldownHours > 0)
+                        Text.translatable("cobblemarket.shop_admin.hover.item_cooldown", shop.itemCooldownHours)
+                    else Text.translatable("cobblemarket.shop_admin.hover.item_cooldown_off")
+                    ).formatted(Formatting.GRAY)
+            }
         }
         if (shop.npcs.isEmpty()) {
             lines += Text.translatable("cobblemarket.shop_admin.row.unbound").formatted(Formatting.DARK_GRAY)
@@ -1347,7 +1542,24 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                 context.drawTextWithShadow(textRenderer, Text.translatable("cobblemarket.shop_admin.create.id"), dx + 16, dy + 34, 0xFFFFFF)
                 context.drawTextWithShadow(textRenderer, Text.translatable("cobblemarket.shop_admin.create.name"), dx + 16, dy + 70, 0xFFFFFF)
                 context.drawTextWithShadow(textRenderer, Text.translatable("cobblemarket.shop_admin.create.mode"), dx + 16, dy + 106, 0xFFFFFF)
-                context.drawTextWithShadow(textRenderer, Text.translatable("cobblemarket.shop_admin.create.type"), dx + 16, dy + 142, 0xFFFFFF)
+                // 第 3 行：普通店 = 出售类型、领取店 = 领取类型；
+                // 抽奖店**没有商店级类型**（由各档位单独决定）⇒ 画一行灰字说明，按钮已隐藏
+                if (createMode == CustomShopMode.GACHA) {
+                    context.drawTextWithShadow(
+                        textRenderer,
+                        Text.translatable("cobblemarket.shop_admin.create.gacha_type_hint"),
+                        dx + 16, dy + 142, 0xAAAAAA
+                    )
+                } else {
+                    context.drawTextWithShadow(
+                        textRenderer,
+                        Text.translatable(
+                            if (createMode == CustomShopMode.NORMAL) "cobblemarket.shop_admin.create.type"
+                            else "cobblemarket.shop_admin.create.claim_type"
+                        ),
+                        dx + 16, dy + 142, 0xFFFFFF
+                    )
+                }
                 // 第 4 行：普通店 = 货币类型；领取店 = 领取周期（小时）
                 context.drawTextWithShadow(
                     textRenderer,
@@ -1357,19 +1569,30 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                     ),
                     dx + 16, dy + 178, 0xFFFFFF
                 )
-                // 第 5/6 行：普通店的整店冷却 + 商品各自冷却（领取店没有这两项）
-                if (createMode == CustomShopMode.NORMAL) {
+                // 第 5 行：抽奖店的「每次抽奖价格」（普通店 / 领取店没有）
+                if (createMode == CustomShopMode.GACHA) {
                     context.drawTextWithShadow(
-                        textRenderer, Text.translatable("cobblemarket.shop_admin.create.cooldown"),
+                        textRenderer, Text.translatable("cobblemarket.shop_admin.create.gacha_price"),
                         dx + 16, dy + 214, 0xFFFFFF
                     )
+                }
+                // 第 6/7 行：整店冷却（普通店 / 抽奖店都有）+ 商品各自冷却（仅普通购买店；
+                // 抽奖店的档位冷却已移除 —— 2026-11-29；领取店两项都没有）
+                if (createMode != CustomShopMode.CLAIM) {
                     context.drawTextWithShadow(
-                        textRenderer, Text.translatable("cobblemarket.shop_admin.create.item_cooldown"),
+                        textRenderer, Text.translatable("cobblemarket.shop_admin.create.cooldown"),
                         dx + 16, dy + 250, 0xFFFFFF
                     )
+                    if (createMode != CustomShopMode.GACHA) {
+                        context.drawTextWithShadow(
+                            textRenderer,
+                            Text.translatable("cobblemarket.shop_admin.create.item_cooldown"),
+                            dx + 16, dy + 286, 0xFFFFFF
+                        )
+                    }
                 }
-                // 错误提示放在最后一行下面
-                drawDialogError(context, dx, dy + 286, dw)
+                // 错误提示放在最后一行下面（底部按钮 dy + 360 - 26）
+                drawDialogError(context, dx, dy + 318, dw)
             }
             Dialog.RENAME -> {
                 context.drawCenteredTextWithShadow(
@@ -1379,7 +1602,22 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                 context.drawTextWithShadow(textRenderer, Text.translatable("cobblemarket.shop_admin.create.name"), dx + 16, dy + 34, 0xFFFFFF)
                 drawDialogError(context, dx, dy + 70, dw)
             }
+            Dialog.SET_GACHA_PRICE -> {
+                context.drawCenteredTextWithShadow(
+                    textRenderer,
+                    Text.translatable("cobblemarket.shop_admin.create.gacha_price").formatted(Formatting.GOLD),
+                    centerX, dy + 12, 0xFFFFFF
+                )
+                // 提示行兼作字段说明（「留空 = 免费」）
+                context.drawTextWithShadow(
+                    textRenderer, Text.translatable("cobblemarket.shop_admin.create.gacha_price_hint"),
+                    dx + 16, dy + 34, 0xFFFFFF
+                )
+                drawDialogError(context, dx, dy + 70, dw)
+            }
             Dialog.SET_COOLDOWN -> {
+                val gachaCooldown =
+                    CustomShopMode.fromId(CustomShopAdminCache.shop(detailShopId)?.mode) == CustomShopMode.GACHA
                 context.drawCenteredTextWithShadow(
                     textRenderer,
                     Text.translatable("cobblemarket.shop_admin.cooldown.title").formatted(Formatting.GOLD),
@@ -1389,10 +1627,14 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                     textRenderer, Text.translatable("cobblemarket.shop_admin.cooldown.shop_label"),
                     dx + 16, dy + 30, 0xFFFFFF
                 )
-                context.drawTextWithShadow(
-                    textRenderer, Text.translatable("cobblemarket.shop_admin.cooldown.item_label"),
-                    dx + 16, dy + 66, 0xFFFFFF
-                )
+                // 商品各自冷却只有普通购买店有（抽奖店的档位冷却已移除，2026-11-29）
+                if (!gachaCooldown) {
+                    context.drawTextWithShadow(
+                        textRenderer,
+                        Text.translatable("cobblemarket.shop_admin.cooldown.item_label"),
+                        dx + 16, dy + 66, 0xFFFFFF
+                    )
+                }
                 drawDialogError(context, dx, dy + 102, dw)
             }
             Dialog.CONFIRM_RESET_COOLDOWN -> {
@@ -1473,6 +1715,14 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                     textRenderer, Text.literal(shop.name).formatted(Formatting.GOLD),
                     centerX, dy + 12, 0xFFFFFF
                 )
+                // 抽奖店：类型行位置画说明（商店级类型没有意义 —— 内容类型由各档位决定）
+                if (CustomShopMode.fromId(shop.mode) == CustomShopMode.GACHA) {
+                    context.drawTextWithShadow(
+                        textRenderer,
+                        Text.translatable("cobblemarket.shop_admin.create.gacha_type_hint"),
+                        dx + 16, dy + detailTypeLabelLocalY(), 0xAAAAAA
+                    )
+                }
                 // 大号头像
                 val npc = displayNpc(shop)
                 NpcAvatarRenderer.draw(
@@ -1509,8 +1759,11 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                     Text.translatable(
                         "cobblemarket.shop_admin.hover.mode",
                         Text.translatable(
-                            if (claimMode) "cobblemarket.shop_admin.mode.claim"
-                            else "cobblemarket.shop_admin.mode.normal"
+                            when (CustomShopMode.fromId(shop.mode)) {
+                                CustomShopMode.NORMAL -> "cobblemarket.shop_admin.mode.normal"
+                                CustomShopMode.CLAIM -> "cobblemarket.shop_admin.mode.claim"
+                                CustomShopMode.GACHA -> "cobblemarket.shop_admin.mode.gacha"
+                            }
                         )
                     ),
                     infoX, ty, 0xFFFFFF
@@ -1522,20 +1775,29 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
                         infoX, ty, 0xFFFFFF
                     ); ty += 11
                 } else {
+                    val gachaShop = CustomShopMode.fromId(shop.mode) == CustomShopMode.GACHA
                     context.drawTextWithShadow(
                         textRenderer,
-                        if (shop.cooldownHours > 0)
-                            Text.translatable("cobblemarket.shop_admin.hover.cooldown", shop.cooldownHours)
-                        else Text.translatable("cobblemarket.shop_admin.hover.cooldown_off"),
+                        when {
+                            gachaShop && shop.cooldownHours > 0 ->
+                                Text.translatable("cobblemarket.shop_admin.hover.draw_cooldown", shop.cooldownHours)
+                            gachaShop -> Text.translatable("cobblemarket.shop_admin.hover.draw_cooldown_off")
+                            shop.cooldownHours > 0 ->
+                                Text.translatable("cobblemarket.shop_admin.hover.cooldown", shop.cooldownHours)
+                            else -> Text.translatable("cobblemarket.shop_admin.hover.cooldown_off")
+                        },
                         infoX, ty, 0xFFFFFF
                     ); ty += 11
-                    context.drawTextWithShadow(
-                        textRenderer,
-                        if (shop.itemCooldownHours > 0)
-                            Text.translatable("cobblemarket.shop_admin.hover.item_cooldown", shop.itemCooldownHours)
-                        else Text.translatable("cobblemarket.shop_admin.hover.item_cooldown_off"),
-                        infoX, ty, 0xFFFFFF
-                    ); ty += 11
+                    // 商品各自冷却只有普通购买店有（抽奖店的档位冷却已移除，2026-11-29）
+                    if (!gachaShop) {
+                        context.drawTextWithShadow(
+                            textRenderer,
+                            if (shop.itemCooldownHours > 0)
+                                Text.translatable("cobblemarket.shop_admin.hover.item_cooldown", shop.itemCooldownHours)
+                            else Text.translatable("cobblemarket.shop_admin.hover.item_cooldown_off"),
+                            infoX, ty, 0xFFFFFF
+                        ); ty += 11
+                    }
                 }
                 context.drawTextWithShadow(
                     textRenderer,
@@ -1662,7 +1924,9 @@ class CustomShopAdminScreen : Screen(Text.translatable("cobblemarket.shop_admin.
     private fun dialogTextFields(): List<TextFieldWidget> =
         listOfNotNull(
             createIdField, createNameField, createHoursField, createCooldownField, createItemCooldownField,
-            renameField, cooldownField, itemCooldownField, discountPurpleField, discountBlackField
+            createGachaPriceField,
+            renameField, cooldownField, itemCooldownField, gachaPriceField,
+            discountPurpleField, discountBlackField
         )
 
     override fun mouseScrolled(

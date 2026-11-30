@@ -5,6 +5,7 @@ import net.minecraft.item.Item
 import net.minecraft.item.ItemStack
 import net.minecraft.item.tooltip.TooltipType
 import net.minecraft.registry.Registries
+import net.minecraft.text.Text
 import net.minecraft.util.Identifier
 
 /**
@@ -95,6 +96,12 @@ object ItemSearchIndex {
         enchantTexts = enchantMap
     }
 
+    /** 全部物品 ID（按 id 排序；排除 AIR）—— 物品选择器「空查询展示全量」用。 */
+    fun allItemIds(): List<String> {
+        ensureBuilt()
+        return itemTexts.keys.filter { it != "minecraft:air" }.sorted()
+    }
+
     /** 查询命中的 itemId 列表（物品 ID/名称/tooltip 文本维度）。
      * 不含 TM/附魔的粗粒度追加——变体候选走 [variantCandidates]（带组件快照），条目级精确匹配走 [entryMatches] */
     fun itemIdsMatchingStrict(query: String): List<String> {
@@ -102,6 +109,53 @@ object ItemSearchIndex {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emptyList()
         return itemTexts.filterValues { it.contains(q) }.keys.toList()
+    }
+
+    /** 创造模式物品栏分组行（抽奖档位编辑「物品 tab」左侧的来源行） */
+    data class ItemGroupRow(
+        /** 分组显示名（客户端语言本地化） */
+        val name: net.minecraft.text.Text,
+        /** 行首图标（原版创造栏的图标物品） */
+        val icon: ItemStack,
+        /** 该分组里的物品 id（按创造栏顺序、去重） */
+        val itemIds: List<String>,
+        /** [itemIds] 的集合形态（成员判断用，避免逐次线性扫描） */
+        val itemIdSet: Set<String>,
+    )
+
+    private var itemGroupRows: List<ItemGroupRow>? = null
+
+    /**
+     * **创造模式物品栏的分组**（懒构建一次；空组 / 不显示的组跳过）——
+     * 2026-11-29 用户口径：物品添加照这个分组做「来源行」，点行后右栏只列该栏位的物品。
+     *
+     * ⚠ 客户端静态注册（ItemGroups）在进游戏前可能尚未就绪 —— 构建失败按空表缓存，
+     *   下次调用重试（把失败结果留成 null）。
+     */
+    fun itemGroups(): List<ItemGroupRow> {
+        itemGroupRows?.let { return it }
+        val out = ArrayList<ItemGroupRow>()
+        val ok = runCatching {
+            for (group in net.minecraft.item.ItemGroups.getGroups()) {
+                if (!group.shouldDisplay()) continue
+                val ids = group.displayStacks.mapNotNull { stack ->
+                    if (stack.isEmpty) null
+                    else Registries.ITEM.getId(stack.item).toString()
+                }.distinct().filter { it != "minecraft:air" }
+                if (ids.isEmpty()) continue
+                out.add(
+                    ItemGroupRow(
+                        name = group.displayName ?: group.icon.name,
+                        icon = group.icon,
+                        itemIds = ids,
+                        itemIdSet = ids.toHashSet()
+                    )
+                )
+            }
+        }
+        if (ok.isFailure) return emptyList()
+        itemGroupRows = out
+        return out
     }
 
     /** 查询命中的招式 ID 集合（服务端按条目 NBT 组件精确过滤 TM 用） */

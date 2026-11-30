@@ -130,9 +130,6 @@ object ChatObjectPreview {
      */
     private const val PHOTO_CACHE_MAX = 8
 
-    /** 照片动态纹理的自增序号（避免与固定资源 id 冲突） */
-    private var nextPhotoTextureId = 0
-
     /**
      * 照片 id → 拍摄位置。位置只在**聊天播报的 clickEvent**里（`/cobblemarket photo <id> <x> <y> <z>`），
      * 不会随照片数据包下发；悬停时解析并暂存，照片条目创建时带上。
@@ -182,7 +179,19 @@ object ChatObjectPreview {
         /** 照片请求回来是空的（被清理 / 不存在）⇒ 画空相框 + 「照片已失效」 */
         val photoMissing: Boolean = false,
         /** 拍摄位置（发布时启用了「分享拍摄位置」才有）：画在照片右下角 */
-        val photoLocation: Triple<Int, Int, Int>? = null
+        val photoLocation: Triple<Int, Int, Int>? = null,
+        /** 照片署名者 uuid（空 = 无主照片）：照片左上角画头像 + 名字（2026-11-25） */
+        val photoSigUuid: String = "",
+        /** 照片署名者名字快照（空 = 无署名） */
+        val photoSigName: String = "",
+        /**
+         * 照片原始 JPEG 字节（打赏条「收藏」进本地相册时**原样写盘** ——
+         * 从纹理重新编码会改变字节、内容哈希对不上，署名/累计打赏就断了）。
+         * 由 [PHOTO_CACHE_MAX] 限量，最多 8 张 ≈ 2MB。
+         */
+        val photoBytes: ByteArray? = null,
+        /** 照片名字（空 = 没起名；收藏时作为相册条目名） */
+        val photoName: String = ""
     )
 
     /** 大图数据缓存（插入序，超上限淘汰最旧的） */
@@ -268,6 +277,7 @@ object ChatObjectPreview {
             val entry = if (now < pinnedUntil) cached(pinned, now) else null
             if (entry != null) {
                 if (shownId != pinned) beginShow(pinned, entry, now)
+                // （打赏条在 drawPhoto 里画）
                 // 鼠标仍停在原播报上时，用原版悬停窗告诉玩家剩余时间 / 怎么取消；
                 // 移开了就不设 —— 别覆盖原版给别的东西（如物品悬停）的悬停窗
                 lastHoveredId = hoveredAnnouncement(client, mouseX, mouseY)?.id
@@ -277,7 +287,7 @@ object ChatObjectPreview {
                         ((pinnedUntil - now + 999) / 1000).toInt()
                     ))
                 }
-                draw(context, entry)
+                draw(context, entry, mouseX, mouseY)
                 return
             }
             pinnedId = null
@@ -315,7 +325,7 @@ object ChatObjectPreview {
         chatScreen.setTooltip(Text.translatable(
             "cobblemarket.chat.preview_pin_hint", ClientConfig.chatPreviewPinSeconds
         ))
-        draw(context, entry)
+        draw(context, entry, mouseX, mouseY)
     }
 
     /**
@@ -410,7 +420,8 @@ object ChatObjectPreview {
     /**
      * 服务端回包：照片数据。照片不可变 ⇒ 同一张进入缓存后重复悬停秒显。
      *
-     * 空字节 / 解码失败 / 尺寸离谱 一律入缓存为 [Entry.photoMissing] —— 画空相框 + 「照片已失效」，
+     * 空字节 / 解码失败 / 尺寸离谱 一律入缓存为 [Entry.photoMissing] —— 渲染路径按"无数据"
+     * 处理（整个预览不显示，见 [cached]），标记本身则供 [requestOnce] 按间隔重试，
      * 而不是每次悬停都重问服务端。
      */
     @JvmStatic
@@ -443,7 +454,9 @@ object ChatObjectPreview {
         // 预览用 1280 原图（显示时最大 520 逻辑宽，1080p 物理约 1560，640 会糊）；
         // 张数由 [PHOTO_CACHE_MAX] 单独限制
         val image = PhotoImageCodec.toNativeImage(decoded)
-        val textureId = Identifier.of("cobblemarket", "dynamic/photo_${nextPhotoTextureId++}")
+        // ⚠ 必须与拍照确认界面 / 编辑器共用发号器：以前各自从 photo_0 自增会撞 id，
+        //   同 id 注册会把对方纹理关掉，关界面时还可能误删这里正在用的照片纹理
+        val textureId = PhotoTextureIds.next("photo_chat")
         try {
             MinecraftClient.getInstance().textureManager.registerTexture(
                 textureId, NativeImageBackedTexture(image)
@@ -459,7 +472,11 @@ object ChatObjectPreview {
         cache[key] = Entry(
             isPokemon = false, renderable = null, state = null, stack = null, at = now,
             photoTexture = textureId, photoTexW = image.width, photoTexH = image.height,
-            photoLocation = photoLocations[key]
+            photoLocation = photoLocations[key],
+            photoSigUuid = payload.signatureUuid,
+            photoSigName = payload.signatureName,
+            photoBytes = payload.bytes,
+            photoName = payload.name
         )
         trimCache(now)
     }
@@ -469,6 +486,33 @@ object ChatObjectPreview {
             isPokemon = false, renderable = null, state = null, stack = null,
             at = now, photoMissing = true
         )
+
+    /** 聊天照片的收藏数据（打赏条的「收藏」按钮用） */
+    class PhotoForFavorite(
+        val bytes: ByteArray,
+        val name: String,
+        val width: Int,
+        val height: Int,
+        val location: Triple<Int, Int, Int>?,
+        val signatureUuid: String,
+        val signatureName: String,
+    )
+
+    /**
+     * 取聊天里某张照片的完整数据（收藏进本地相册用）；null = 缓存里没有 / 还没加载。
+     *
+     * ⚠ 字节是服务端下发的**原始 JPEG**，原样写进相册 —— 从纹理重新编码会改变内容哈希，
+     *   署名归属与累计打赏就断了（都按内容哈希认）。
+     */
+    @JvmStatic
+    fun photoForFavorite(photoId: String): PhotoForFavorite? {
+        val entry = cache["$KIND_PHOTO:$photoId"] ?: return null
+        val bytes = entry.photoBytes ?: return null
+        return PhotoForFavorite(
+            bytes, entry.photoName, entry.photoTexW, entry.photoTexH,
+            entry.photoLocation, entry.photoSigUuid, entry.photoSigName
+        )
+    }
 
     /** 释放照片动态纹理（非照片条目调用无副作用） */
     private fun destroyPhotoTexture(entry: Entry) {
@@ -502,7 +546,7 @@ object ChatObjectPreview {
      * 相框按宽度适配：[PHOTO_DISPLAY_W] 上限，剩余区域更窄时按剩余宽度收缩。
      * 具体画法（照片进透明内框、相框压在照片上）收在 [PhotoFrame] —— 与拍照确认界面同源。
      */
-    private fun drawPhoto(context: DrawContext, entry: Entry) {
+    private fun drawPhoto(context: DrawContext, entry: Entry, mouseX: Int, mouseY: Int) {
         val screenW = context.scaledWindowWidth
         val screenH = context.scaledWindowHeight
         // 聊天框右缘（与 ID 卡同一算法：ChatHud.render 的矩阵 scale(chatScale) → translate(4, 0)，
@@ -513,7 +557,9 @@ object ChatObjectPreview {
         val areaRight = screenW - 8f
         // 右侧剩余宽度（聊天宽度调得越窄，这里越大）；下限 160 防止极端设置下缩成一条
         val availableW = (areaRight - areaLeft).toInt().coerceAtLeast(160)
-        val maxByHeight = ((screenH - 24) * PhotoFrame.FRAME_W / PhotoFrame.FRAME_H).toInt()
+        // 相框下方要给打赏条留出高度（否则大图贴底时长条会画出屏幕）
+        val maxByHeight = ((screenH - 24 - ChatPhotoTip.reservedBelowFrame()) *
+            PhotoFrame.FRAME_W / PhotoFrame.FRAME_H).toInt()
         val frameW = minOf(PHOTO_DISPLAY_W, availableW, maxByHeight).toFloat()
         val frameH = PhotoFrame.heightForWidth(frameW)
         // **靠右**贴屏幕右缘；剩余空间不足时往左退，但不越过聊天框
@@ -522,21 +568,20 @@ object ChatObjectPreview {
 
         PhotoFrame.draw(context, left, top, frameW, entry.photoTexture, entry.photoTexW, entry.photoTexH)
 
+        // 署名（照片左上角**只显示名字**，不带头颅）：带署名上传的照片才有；无主照片不画
+        if (entry.photoSigUuid.isNotBlank()) {
+            PhotoFrame.drawSignature(context, left, top, frameW, entry.photoSigName)
+        }
+
         // 发布时启用了「分享拍摄位置」：照片右下角叠加坐标
         entry.photoLocation?.let {
             PhotoFrame.drawLocation(context, left, top, frameW, it.first, it.second, it.third)
         }
 
-        if (entry.photoTexture == null) {
-            // 照片已被清理 / 请求失败：空相框中央提示
-            val scale = frameW / PhotoFrame.FRAME_W
-            val innerCx = left + (PhotoFrame.INNER_X + PhotoFrame.INNER_W / 2f) * scale
-            val innerCy = top + (PhotoFrame.INNER_Y + PhotoFrame.INNER_H / 2f) * scale
-            context.drawCenteredTextWithShadow(
-                MinecraftClient.getInstance().textRenderer,
-                Text.translatable("cobblemarket.photo.expired"),
-                innerCx.toInt(), innerCy.toInt() - 4, 0xAAAAAA
-            )
+        // 相框下方画打赏条（金额输入 / 货币切换 / 打赏）。
+        // 照片不可用（过期 / 解码失败）时整个预览不显示（见 [cached]），走不到这里
+        shownId?.removePrefix("$KIND_PHOTO:")?.let { photoId ->
+            ChatPhotoTip.renderBar(context, mouseX, mouseY, photoId, left, top, frameW, frameH)
         }
     }
 
@@ -550,8 +595,19 @@ object ChatObjectPreview {
         hide()
     }
 
+    /**
+     * 打赏条交互时**续上「常驻」计时** —— 否则输到一半大图到点消失（用户 2026-11-25 的交互口径：
+     * 打赏前必须先点照片播报把它常驻在屏幕上）。
+     */
+    fun refreshPin() {
+        if (pinnedId == null) return
+        pinnedUntil = System.currentTimeMillis() +
+            ClientConfig.chatPreviewPinSeconds.coerceAtLeast(1) * 1000L
+    }
+
     /** 收起大图：鼠标移开、停留不够、数据没到都走这里（缓存不动，回头秒显） */
     private fun hide() {
+        ChatPhotoTip.onPreviewHidden()
         // ⚠ **把正在播的叫声动画停掉**（2026-10-07）：不清的话那段战吼会**停在半截**，
         //   下次悬停接着播 —— 看着像"继续"而不是重新叫；更糟的是**移开时若还没跑到声音关键帧，
         //   那一声会等你回来时才补响**，与紧接着的第二次触发叠上（用户实测报的叠音正是这个）。
@@ -640,7 +696,7 @@ object ChatObjectPreview {
         }.getOrNull()
     }
 
-    private fun draw(context: DrawContext, entry: Entry) {
+    private fun draw(context: DrawContext, entry: Entry, mouseX: Int, mouseY: Int) {
         // 横向落点 = **屏幕正中**（2026-09-29 用户拍板，原先在右半屏的中心 = 屏宽的 3/4）：
         // 大图自己是严格居中的那一个，词条面板再从它**右缘**往后排 ——
         // ⚠ 不是"大图 + 面板两块合起来居中"（那样大图会偏左），用户 2026-09-29 专门澄清过
@@ -670,9 +726,10 @@ object ChatObjectPreview {
             return
         }
         // 照片展示（2026-11-20）：相框 + 照片；**必须在这之前判** —— 它的 isPokemon=false
-        // 会掉进物品分支，而那个分支会因 stack 为空直接 return（什么都不画）
-        if (entry.photoTexture != null || entry.photoMissing) {
-            drawPhoto(context, entry)
+        // 会掉进物品分支，而那个分支会因 stack 为空直接 return（什么都不画）。
+        // ⚠ `photoMissing` 条目走不到这里（[cached] 已按"无数据"过滤），所以只看纹理
+        if (entry.photoTexture != null) {
+            drawPhoto(context, entry, mouseX, mouseY)
             return
         }
         if (entry.isPokemon) {
@@ -1055,6 +1112,12 @@ object ChatObjectPreview {
             destroyPhotoTexture(entry)
             return null
         }
+        // 照片已被清理 / 不可用（服务端回空字节、解码或注册失败）：**整个预览不显示**，
+        // 与精灵 / 物品「数据拿不到就不显示」同一口径 —— 照片都没了还挂一个空相框，
+        // 比什么都不出现更像界面卡住了（2026-11-25 用户报的空框问题）。
+        // ⚠ 条目**留在 cache 里**：`requestOnce` 靠它身上的 `photoMissing` 标记按 10 秒间隔
+        //   重试（管理员可能刚恢复了文件），只是渲染路径看不见它。
+        if (entry.photoMissing) return null
         return entry
     }
 

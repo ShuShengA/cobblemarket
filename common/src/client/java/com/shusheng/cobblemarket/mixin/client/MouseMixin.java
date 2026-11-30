@@ -1,6 +1,8 @@
 package com.shusheng.cobblemarket.mixin.client;
 
 import com.shusheng.cobblemarket.client.ChatObjectPreview;
+import com.shusheng.cobblemarket.client.ChatPhotoTip;
+import com.shusheng.cobblemarket.client.PeekHud;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.Mouse;
 import net.minecraft.client.gui.screen.Screen;
@@ -53,6 +55,29 @@ public abstract class MouseMixin {
     // ── onMouseButton：mouseClicked / mouseReleased 的 (mouseX, mouseY) ──
 
     /**
+     * 监视 HUD 的按钮排（1.4.0）：按住 Alt 解锁光标期间，**所有鼠标点击都由 HUD 吞掉** ——
+     * 命中夜视按钮则切换，否则什么都不做；绝不交给原版（否则点到空白会「附身目标」、
+     * 点按钮会变成攻击）。坐标换算成与原版界面相同的 GUI 逻辑坐标再判定。
+     */
+    @Inject(method = "onMouseButton", at = @At("HEAD"), cancellable = true)
+    private void cobblemarket$peekHudClick(long window, int button, int action, int mods, CallbackInfo ci) {
+        Window w = this.client.getWindow();
+        double mx = this.client.mouse.getX() * (double) w.getScaledWidth() / (double) w.getWidth();
+        double my = this.client.mouse.getY() * (double) w.getScaledHeight() / (double) w.getHeight();
+        if (PeekHud.INSTANCE.handleMouseClick(mx, my, button, action)) {
+            ci.cancel();
+        }
+    }
+
+    /** 解锁光标期间滚轮同样吞掉（避免误触快捷栏切换等原版行为） */
+    @Inject(method = "onMouseScroll", at = @At("HEAD"), cancellable = true)
+    private void cobblemarket$peekHudScroll(long window, double x, double y, CallbackInfo ci) {
+        if (PeekHud.INSTANCE.shouldCaptureMouse()) {
+            ci.cancel();
+        }
+    }
+
+    /**
      * 聊天里点左键 → 转发给聊天展示预览（点击常驻，见 `ChatObjectPreview.onMouseClick`）。
      *
      * **只转发、不消费**：原版照常处理这次点击；预览没在显示（数据没到 / 展示已过期）时
@@ -63,6 +88,21 @@ public abstract class MouseMixin {
     private void cobblemarket$chatPreviewClick(long window, int button, int action, int mods, CallbackInfo ci) {
         if (button == 0 && action == 1) {
             ChatObjectPreview.onMouseClick();
+        }
+    }
+
+    /**
+     * 聊天照片打赏条（2026-11-25）：命中长条（输入框 / 货币按钮 / 打赏按钮）时**吞掉这次点击**，
+     * 别让聊天输入框抢走焦点。坐标按与界面一致的虚拟坐标系换算（含本模组界面尺寸档位）。
+     */
+    @Inject(method = "onMouseButton", at = @At("HEAD"), cancellable = true)
+    private void cobblemarket$chatTipClick(long window, int button, int action, int mods, CallbackInfo ci) {
+        if (button != 0 || action != 1) return;
+        Window w = this.client.getWindow();
+        double mx = this.client.mouse.getX() * (double) cobblemarket$screenScopedWidth(w) / (double) w.getWidth();
+        double my = this.client.mouse.getY() * (double) cobblemarket$screenScopedHeight(w) / (double) w.getHeight();
+        if (ChatPhotoTip.INSTANCE.handleMouseClick(mx, my)) {
+            ci.cancel();
         }
     }
 

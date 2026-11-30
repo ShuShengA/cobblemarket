@@ -47,6 +47,10 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
      */
     private val toggleDefs = listOf(
         "cobblemarket.op.scfg_hover_stats_chart" to "hoverStatsChart",
+        // 位置传送（2026-11-29，默认开）：关闭后快速功能界面隐藏传送按钮，服务端拦截一切传送请求
+        "cobblemarket.op.scfg_teleport_enabled" to "teleportEnabled",
+        // 拍照 / 相册总开关（2026-11-29，默认开）：关闭后快速功能界面隐藏相机 + 相册两个按钮
+        "cobblemarket.op.scfg_photo_capture" to "photoCaptureEnabled",
         // 照片展示（2026-11-20，默认开）：关闭后玩家仍可拍照 / 预览，只是「发送到聊天」置灰
         "cobblemarket.op.scfg_photo_enabled" to "photoEnabled",
     )
@@ -440,6 +444,8 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
             "consumerLoan" -> p?.consumerLoanEnabled ?: true
             "hoverStatsChart" -> p?.hoverStatsChart ?: false
             "photoEnabled" -> p?.photoEnabled ?: true
+            "photoCaptureEnabled" -> p?.photoCaptureEnabled ?: true
+            "teleportEnabled" -> p?.teleportEnabled ?: true
             else -> false
         }
     }
@@ -456,6 +462,8 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
                 "consumerLoan" -> p.consumerLoanEnabled
                 "hoverStatsChart" -> p.hoverStatsChart
                 "photoEnabled" -> p.photoEnabled
+                "photoCaptureEnabled" -> p.photoCaptureEnabled
+                "teleportEnabled" -> p.teleportEnabled
                 else -> false
             }
         } ?: localToggles[key] ?: when (key) {
@@ -465,6 +473,8 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
             "consumerLoan" -> latest?.consumerLoanEnabled ?: true
             "hoverStatsChart" -> latest?.hoverStatsChart ?: false
             "photoEnabled" -> latest?.photoEnabled ?: true
+            "photoCaptureEnabled" -> latest?.photoCaptureEnabled ?: true
+            "teleportEnabled" -> latest?.teleportEnabled ?: true
             else -> false
         }
         return Identifier.of("cobblemarket", if (on) "textures/gui/button/switch_icon_on.png" else "textures/gui/button/switch_icon_off.png")
@@ -566,6 +576,8 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
             buyOrderItemEnabled = p?.buyOrderItemEnabled ?: true,
             hoverStatsChart = localToggles["hoverStatsChart"] ?: (p?.hoverStatsChart ?: false),
             photoEnabled = localToggles["photoEnabled"] ?: (p?.photoEnabled ?: true),
+            photoCaptureEnabled = localToggles["photoCaptureEnabled"] ?: (p?.photoCaptureEnabled ?: true),
+            teleportEnabled = localToggles["teleportEnabled"] ?: (p?.teleportEnabled ?: true),
         ))
         // 乐观提示（服务端回发快照确认最终值；保存后按钮侧 toast 1.5 秒）
         savedToastUntil = System.currentTimeMillis() + 1500

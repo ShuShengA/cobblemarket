@@ -83,6 +83,10 @@ object CobbleMarket {
 		com.shusheng.cobblemarket.currency.CustomShopInteraction.register()
 		// 自定义商店管理界面（列表 / 创建 / 绑定 / 改名 / 类型 / 开关 / 删除）
 		com.shusheng.cobblemarket.network.CustomShopAdminNetwork.register()
+		// 抽奖店奖池（档位 / 禁止名单）：SNBT 字符串传输，权限 points.shop
+		com.shusheng.cobblemarket.network.GachaTierNetwork.register()
+		// 玩家头像脸档案（2026-11-30）：进服上报自己的脸 → 服务端存档 → 画离线玩家头像时按需下发
+		com.shusheng.cobblemarket.network.PlayerFaceNetwork.register()
 		// 上架通知（1.2.2 新增，上浮时与本线独有的 RP 那几行并存）
 		MarketNoticeNetwork.register()
 		// 市场 ID 卡背景图（可替换贴图：服务端读配置目录 → 下发字节 → 客户端动态纹理）
@@ -91,6 +95,8 @@ object CobbleMarket {
 		// 玩家总览的「监视」请求（C2S）：开始旁观该玩家（共用 overview 节点）
 		com.shusheng.cobblemarket.network.PeekNetwork.register()
 		com.shusheng.cobblemarket.network.IdCardDataNetwork.register()
+		// 位置传送（2026-11-27）：X 界面入口 → 维度传送 tab；坐标/指令两种目的地 + 图标下发 + 共享冷却
+		com.shusheng.cobblemarket.network.TeleportNetwork.register()
 		MarketCommands.register()
 		com.shusheng.cobblemarket.event.TransactionLogger.register()
 		TransactionHistory.register()
@@ -104,9 +110,12 @@ object CobbleMarket {
 			// 监视的内存待办（延迟跟随 / 登录恢复检查）同理，不得跨世界残留
 			com.shusheng.cobblemarket.peek.PeekService.reset()
 			com.shusheng.cobblemarket.currency.PointShopService.reset()
-			// 收款码 / RP 券图目录：启动时就建好 + 各落一份说明，服主打开 config 就知道图该往哪放
+			// 收款码 / RP 券图 / 位置传送图标目录：启动时就建好 + 各落一份说明，服主打开 config 就知道图该往哪放
 			com.shusheng.cobblemarket.currency.PayQrImage.ensureDir()
 			com.shusheng.cobblemarket.currency.TierIconImage.ensureDir()
+			com.shusheng.cobblemarket.ui.TeleportIconImage.ensureDir()
+			// 位置传送的每玩家冷却（内存）：单机切存档不得跨世界残留
+			com.shusheng.cobblemarket.teleport.TeleportService.reset()
 			// 配置目录的读图缓存（ID 卡背景图等）同理：虽按文件 mtime 自失效，
 			// 但静态状态不该跨世界，统一起点更干净
 			com.shusheng.cobblemarket.util.ConfigImage.reset()
@@ -211,6 +220,8 @@ object CobbleMarket {
 		onPlayerJoin { player ->
 			// 监视：上次监视未正常结束时，延迟 3 tick 还原（崩溃 / 掉线的恢复入口）
 			com.shusheng.cobblemarket.peek.PeekService.onPlayerJoin(player)
+			// 位置传送：有审核权限的玩家上线时提醒待处理申请（申请 / 修改各一条，2026-11-30）
+			com.shusheng.cobblemarket.teleport.TeleportService.notifyPendingApplications(player)
 			val state = MarketState.get(player.server)
 			val stateServer = player.server
 

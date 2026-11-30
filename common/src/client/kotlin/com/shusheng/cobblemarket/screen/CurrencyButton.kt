@@ -4,6 +4,7 @@ import com.shusheng.cobblemarket.client.CURRENCY_BUTTON_ICON_SIZE
 import com.shusheng.cobblemarket.client.POINTS_SYMBOL_TEXTURE
 import com.shusheng.cobblemarket.client.currencyUnitStack
 import net.minecraft.text.Text
+import net.minecraft.util.Formatting
 
 /**
  * 刷新「货币切换按钮」的外观 —— **三态**（2026-09-29 用户口径）。
@@ -41,9 +42,10 @@ fun updateCurrencyButtonIcon(btn: NineSliceButton, points: Boolean) {
         btn.setMessage(Text.literal(""))
         return
     }
-    // 主货币页 · 虚拟货币：仍是 ₽
+    // 主货币页 · 虚拟货币：仍是 ₽（**金色**，与所有金额显示的货币符号同一口径；
+    // 幂等判断只看 `.string`，带样式的 ₽ 也认）
     if (btn.iconLeft == null && btn.iconStack == null && btn.message.string == "₽") return
     btn.iconStack = null
     btn.iconLeft = null
-    btn.setMessage(Text.literal("₽"))
+    btn.setMessage(Text.literal("₽").formatted(Formatting.GOLD))
 }

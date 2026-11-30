@@ -3,6 +3,7 @@ package com.shusheng.cobblemarket.network
 import com.shusheng.cobblemarket.CobbleMarket
 import com.shusheng.cobblemarket.peek.PeekMarkState
 import com.shusheng.cobblemarket.peek.PeekService
+import com.shusheng.cobblemarket.peek.PeekState
 import com.shusheng.cobblemarket.permission.MarketPermissions
 import com.shusheng.cobblemarket.platform.registerC2S
 import com.shusheng.cobblemarket.platform.registerS2CType
@@ -44,7 +45,15 @@ data class StartPeekPayload(val targetUuid: UUID) : CustomPayload {
  * `PeekService.finishCleanup` 真正删掉状态后发 false。
  * ⚠ 还原失败、状态被保留时**不发 false** —— HUD 继续提示，玩家可重试。
  */
-data class PeekActivePayload(val active: Boolean) : CustomPayload {
+data class PeekActivePayload(
+    val active: Boolean,
+    /**
+     * 正在监视的**目标玩家 UUID**（1.4.0，active = true 时下发）。
+     * 客户端 HUD 的「附身」按钮靠它**准确附身到会话目标** —— 不是"附身最近的玩家"
+     * （监视中仍可用原版功能附身周围任何生物）。
+     */
+    val targetUuid: UUID? = null,
+) : CustomPayload {
 
     override fun getId() = ID
 
@@ -52,8 +61,17 @@ data class PeekActivePayload(val active: Boolean) : CustomPayload {
         val ID = CustomPayload.Id<PeekActivePayload>(CobbleMarket.id("peek_active"))
 
         val CODEC: PacketCodec<PacketByteBuf, PeekActivePayload> = PacketCodec.of(
-            { p, b -> b.writeBoolean(p.active) },
-            { b -> PeekActivePayload(b.readBoolean()) }
+            { p, b ->
+                b.writeBoolean(p.active)
+                val target = p.targetUuid
+                b.writeBoolean(target != null)
+                if (target != null) b.writeUuid(target)
+            },
+            { b ->
+                val active = b.readBoolean()
+                val hasTarget = b.readBoolean()
+                PeekActivePayload(active, if (hasTarget) b.readUuid() else null)
+            }
         )
     }
 }
@@ -102,6 +120,12 @@ data class PeekTargetEntry(
     val marks: List<PeekMarkEntry> = emptyList(),
     /** 请求者本人是否标记过这名玩家（按钮选中态 / 点击取消自己的标记） */
     val markedByMe: Boolean = false,
+    /**
+     * **本服累计在线时长**（tick，原版统计 `minecraft:play_time`；2026-11-26）。
+     * 名单里只有在线玩家 ⇒ 恒能实时读到；0 只可能是刚进服。
+     * ⚠ 追加在末尾：payload 顺序铁律，两端同版。
+     */
+    val playTimeTicks: Int = 0,
 )
 
 /**
@@ -153,6 +177,8 @@ data class PeekTargetsPayload(val entries: List<PeekTargetEntry>) : CustomPayloa
                         b.writeString(m.reason)
                     }
                     b.writeBoolean(e.markedByMe)
+                    // 本服累计在线时长（2026-11-26 追加在末尾）
+                    b.writeVarInt(e.playTimeTicks)
                 }
             },
             { b ->
@@ -177,7 +203,8 @@ data class PeekTargetsPayload(val entries: List<PeekTargetEntry>) : CustomPayloa
                             name = name,
                             dimension = dimension,
                             marks = marks,
-                            markedByMe = b.readBoolean()
+                            markedByMe = b.readBoolean(),
+                            playTimeTicks = b.readVarInt(),
                         )
                     }
                 )
@@ -218,6 +245,68 @@ data class ClearPeekMarkPayload(val targetUuid: UUID) : CustomPayload {
         val CODEC: PacketCodec<PacketByteBuf, ClearPeekMarkPayload> = PacketCodec.of(
             { p, b -> b.writeUuid(p.targetUuid) },
             { b -> ClearPeekMarkPayload(b.readUuid()) }
+        )
+    }
+}
+
+/**
+ * **监视 HUD 上的「夜视」开关**（C2S，1.4.0）：按住 Alt 解锁鼠标后点击 HUD 按钮发出。
+ *
+ * 服务端只在「该玩家确实处于监视会话」时生效；退出监视 / 会话结束会自动清理
+ * （见 `PeekService.setNightVision` 与「短时长 + 每秒续」的兜底）。
+ */
+data class SetPeekNightVisionPayload(val enabled: Boolean) : CustomPayload {
+
+    override fun getId() = ID
+
+    companion object {
+        val ID = CustomPayload.Id<SetPeekNightVisionPayload>(CobbleMarket.id("set_peek_night_vision"))
+
+        val CODEC: PacketCodec<PacketByteBuf, SetPeekNightVisionPayload> = PacketCodec.of(
+            { p, b -> b.writeBoolean(p.enabled) },
+            { b -> SetPeekNightVisionPayload(b.readBoolean()) }
+        )
+    }
+}
+
+/**
+ * **HUD「附身」按钮**（C2S，1.4.0）：请求附身到**正在监视的会话目标**（目标由服务端从会话取，
+ * 客户端不带 UUID，避免"附身任意实体"的口子）。
+ *
+ * ⚠ 必须走服务端：原版旁观附身由服务端 `ServerPlayerEntity.setCameraEntity` 驱动
+ *   （同步客户端相机 + 身体跟随目标 + **按潜行键退出附身依赖服务端相机状态**）。
+ *   纯客户端 `MinecraftClient.setCameraEntity` 会导致 Shift 退不掉附身（2026-11-21 用户实测）。
+ */
+data class PossessPeekTargetPayload(val dummy: Int = 0) : CustomPayload {
+
+    override fun getId() = ID
+
+    companion object {
+        val ID = CustomPayload.Id<PossessPeekTargetPayload>(CobbleMarket.id("possess_peek_target"))
+
+        val CODEC: PacketCodec<PacketByteBuf, PossessPeekTargetPayload> = PacketCodec.of(
+            { _, _ -> },
+            { _ -> PossessPeekTargetPayload() }
+        )
+    }
+}
+
+/**
+ * **HUD「广播」按钮**（C2S，1.4.0）：把「一起监视当前目标」的邀请发给其他在线 staff。
+ *
+ * 服务端从会话取目标、校验权限与 30 秒节流后，给每位有「玩家总览」节点的在线玩家
+ * （服主恒真）发一条可点击的聊天消息。
+ */
+data class BroadcastPeekInvitePayload(val dummy: Int = 0) : CustomPayload {
+
+    override fun getId() = ID
+
+    companion object {
+        val ID = CustomPayload.Id<BroadcastPeekInvitePayload>(CobbleMarket.id("broadcast_peek_invite"))
+
+        val CODEC: PacketCodec<PacketByteBuf, BroadcastPeekInvitePayload> = PacketCodec.of(
+            { _, _ -> },
+            { _ -> BroadcastPeekInvitePayload() }
         )
     }
 }
@@ -284,6 +373,33 @@ object PeekNetwork {
             }
             sendTargets(player)
         }
+        // ── 监视夜视开关（1.4.0）：轻量 UI 开关，只对正在监视的 staff 生效 ──
+        registerC2S(SetPeekNightVisionPayload.ID, SetPeekNightVisionPayload.CODEC) { payload, player ->
+            if (!MarketPermissions.has(player, MarketPermissions.OVERVIEW)) return@registerC2S
+            // 读限流：高频连点直接丢弃，不提示（HUD 按钮正常不会撞窗口）
+            if (!RequestThrottle.allow(player.uuid, "peek_night_vision", RequestThrottle.READ_INTERVAL_MS)) {
+                return@registerC2S
+            }
+            // 会话校验在 PeekService.setNightVision 里（不在监视中直接忽略）
+            PeekService.setNightVision(player.server, player, payload.enabled)
+        }
+        // ── HUD「附身」按钮（1.4.0）：附身到会话目标，走服务端原版附身路径 ──
+        registerC2S(PossessPeekTargetPayload.ID, PossessPeekTargetPayload.CODEC) { _, player ->
+            if (!MarketPermissions.has(player, MarketPermissions.OVERVIEW)) return@registerC2S
+            // 轻量 UI 操作：读限流即可（连点直接丢弃）
+            if (!RequestThrottle.allow(player.uuid, "peek_possess", RequestThrottle.READ_INTERVAL_MS)) {
+                return@registerC2S
+            }
+            // 会话 / 目标校验在 PeekService.possessTarget 里
+            PeekService.possessTarget(player.server, player)
+        }
+        // ── HUD「广播」按钮（1.4.0）：邀请其他在线 staff 一起监视当前目标 ──
+        registerC2S(BroadcastPeekInvitePayload.ID, BroadcastPeekInvitePayload.CODEC) { _, player ->
+            if (!MarketPermissions.has(player, MarketPermissions.OVERVIEW)) return@registerC2S
+            // 播报类操作：30 秒冷却，防刷屏（每次广播会给所有在线 staff 发消息）
+            if (!RequestThrottle.allow(player.uuid, "peek_invite", 30_000L)) return@registerC2S
+            PeekService.broadcastInvite(player.server, player)
+        }
     }
 
     /** 构建在线玩家名单（含维度与可疑标记）。只有 `overview` 权限的人会收到。 */
@@ -293,6 +409,10 @@ object PeekNetwork {
             .asSequence()
             // 旁观者（含正在监视别人的 staff）不能当监视目标：跟着一个旁观者飞没有意义
             .filter { it.uuid != player.uuid && !it.isSpectator }
+            // 服主之间平级：非服主 staff 的名单里**看不到服主**（与 PeekService.start 的校验同源）
+            .filter {
+                !MarketPermissions.isServerOwner(it) || MarketPermissions.isServerOwner(player)
+            }
             .sortedBy { it.gameProfile.name.lowercase() }
             .map {
                 PeekTargetEntry(
@@ -304,6 +424,11 @@ object PeekNetwork {
                     marks = marks.marksFor(it.uuid)
                         .map { m -> PeekMarkEntry(m.byName, m.at, m.reason.orEmpty()) },
                     markedByMe = marks.get(it.uuid, player.uuid) != null,
+                    // 本服累计在线时长（tick）：原版统计 minecraft:play_time（进服时从 stats 文件载入，
+                    // 历史数据都在）；读失败落 0（面板上显示 0 分钟，不影响其它功能）
+                    playTimeTicks = runCatching {
+                        it.statHandler.getStat(net.minecraft.stat.Stats.CUSTOM, net.minecraft.stat.Stats.PLAY_TIME)
+                    }.getOrDefault(0),
                 )
             }
             .toList()
@@ -320,6 +445,9 @@ object PeekNetwork {
 
     /** 把「是否正在监视」推给监视者本人（服务端状态变化时调用；调用方保证玩家在线） */
     fun sendActive(player: ServerPlayerEntity, active: Boolean) {
-        sendToPlayer(player, PeekActivePayload(active))
+        // active = true 时带上会话的目标（客户端「附身」按钮要用）；
+        // 所有发 true 的调用点都在状态已写入之后（start / 登录恢复），这里能安全取到
+        val target = if (active) PeekState.get(player.server).get(player.uuid)?.targetUuid else null
+        sendToPlayer(player, PeekActivePayload(active, target))
     }
 }

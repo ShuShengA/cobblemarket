@@ -131,6 +131,9 @@ internal object OverviewRowCodec {
             b.writeLong(m.at)
             b.writeString(m.reason)
         }
+        // 本服累计在线时长（2026-11-26）—— 同样追加在末尾；null = 未知
+        b.writeBoolean(r.playTimeTicks != null)
+        r.playTimeTicks?.let { b.writeVarInt(it) }
     }
 
     fun read(b: PacketByteBuf): PlayerOverviewRow = PlayerOverviewRow(
@@ -179,5 +182,7 @@ internal object OverviewRowCodec {
                 reason = b.readString(),
             )
         },
+        // 本服累计在线时长（2026-11-26，追加在末尾）—— null = 未知
+        playTimeTicks = if (b.readBoolean()) b.readVarInt() else null,
     )
 }

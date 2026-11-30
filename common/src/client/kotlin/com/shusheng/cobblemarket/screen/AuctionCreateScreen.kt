@@ -1150,6 +1150,10 @@ class AuctionCreateScreen(private val initialTab: Int = 0) : Screen(Text.transla
         if (dialogPokemon?.illegal == true) {
             EntryBadgeRenderer.drawIllegalBadge(context, slotX, slotY, slotSize)
         }
+        // altfusion 融合证章角标（**右下角**，2026-11-30）：与左上锁 / 右上非法互不冲突
+        if (dialogPokemon?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
+            EntryBadgeRenderer.drawAltFusionBadge(context, slotX, slotY, slotSize)
+        }
         val rp = dialogRenderable ?: return
         // 动态模式：drawProfilePokemon 内部自会推进 FloatingState（与队伍界面同款），这里只控制是否传 delta；静态保持 0
         val useFloat = com.shusheng.cobblemarket.client.ClientConfig.iconAnimMode ==
@@ -1475,6 +1479,10 @@ class AuctionCreateScreen(private val initialTab: Int = 0) : Screen(Text.transla
         // ⚠ 取数下标与锁**同一处**（`index` / `origIdx` 都是 pokemonList 的原始下标）
         if (pokemonList.getOrNull(index)?.illegal == true) {
             EntryBadgeRenderer.drawIllegalBadge(context, x, y, size)
+        }
+        // altfusion 融合证章角标（**右下角**，2026-11-30）
+        if (pokemonList.getOrNull(index)?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
+            EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
         }
     }
 

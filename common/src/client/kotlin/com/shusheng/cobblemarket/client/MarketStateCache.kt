@@ -31,6 +31,18 @@ object MarketStateCache {
      */
     var photoEnabled: Boolean = true
 
+    /**
+     * **拍照 / 相册总开关**（2026-11-29，服务端配置，默认开）：关闭时快速功能界面
+     * **隐藏相机 + 相册两个按钮**（[QuickShowcaseScreen]），服务端拒绝照片上传。
+     */
+    var photoCaptureEnabled: Boolean = true
+
+    /**
+     * **位置传送开关**（2026-11-29，服务端配置，默认开）：关闭时快速功能界面
+     * **隐藏位置传送按钮**（[QuickShowcaseScreen]），服务端拦截一切传送请求。
+     */
+    var teleportEnabled: Boolean = true
+
     /** 待领取总数（精灵 + 物品；登录时由服务端推一次）——只在界面上显示用 */
     var pendingReturns: Int = 0
 

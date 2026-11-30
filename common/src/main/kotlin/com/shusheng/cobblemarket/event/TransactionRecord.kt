@@ -9,11 +9,18 @@ enum class TransactionType {
     /** 求购单发布（买家冻结资金挂单；无对应货物上架，独立于 ADD） */
     ORDER,
     /** 定期领取店的领取（免费发放，不是卖出；2026-10-26 新增） */
-    CLAIM
+    CLAIM,
+    /** 给聊天里的照片打赏（2026-11-25 新增）：seller = 被打赏者、buyer = 打赏者 */
+    TIP,
+
+    /** 抽奖店的抽取（2026-11-28 新增）：seller = 商店本身、buyer = 抽奖者、price = 单次价格 */
+    GACHA
 }
 
 enum class TransactionCategory {
-    POKEMON, ITEM
+    POKEMON, ITEM,
+    /** 照片打赏（species = 照片名） */
+    PHOTO
 }
 
 data class TransactionRecord(

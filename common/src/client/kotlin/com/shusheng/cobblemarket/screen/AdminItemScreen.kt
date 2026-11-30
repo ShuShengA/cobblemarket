@@ -24,6 +24,7 @@ import java.util.UUID
 import com.shusheng.cobblemarket.client.clampTooltipRows
 import com.shusheng.cobblemarket.client.currencyUnitWidth
 import com.shusheng.cobblemarket.client.drawCurrencyUnit
+import com.shusheng.cobblemarket.client.drawGridSlotPrice
 import com.shusheng.cobblemarket.client.drawItemWithBar
 import com.shusheng.cobblemarket.client.playFailSound
 import com.shusheng.cobblemarket.client.PointsStateCache
@@ -514,20 +515,12 @@ class AdminItemScreen : Screen(Text.translatable("cobblemarket.op.item")) {
             context.drawText(textRenderer, countText, x + slotSize - 2 - textRenderer.getWidth(countText), y + 3, 0xFFFFFF, false)
 
             // 价格过长时用缩写（与物品市场界面一致），完整价格见 tooltip。
-            // ⚠ 金额与单位**拆开画**（物品货币时单位是那件物品的图标），截断预算先把单位那份扣掉。
-            //   截断只作用于**金额**（纯数字，压成 String 无样式问题）；RP 的单位是字形，
-            //   但它由 `drawCurrencyUnit` 单独画、不参与截断，所以不会变成方块
+            // 截断预算 / 单位位置都在 drawGridSlotPrice 里算（与物品市场同一套，别各写一份）。
             // ⚠ 币种取**这条挂单自己的**（`entry.isPoints`）—— 漏了会把 RP 价格标成 ₽
-            val priceAmount = com.shusheng.cobblemarket.client.formatPriceShort(entry.price)
-            val priceUnitW = textRenderer.getWidth(" ") + currencyUnitWidth(textRenderer, entry.isPoints)
-            val priceShown = com.shusheng.cobblemarket.util.TextUtil.truncateString(
-                priceAmount, (slotSize - 6 - priceUnitW).coerceAtLeast(0)
-            )
-            context.drawText(textRenderer, priceShown, x + 3, y + slotSize - 10, 0xFFAA00, false)
-            drawCurrencyUnit(
-                context, textRenderer, entry.isPoints,
-                x + 3 + textRenderer.getWidth(priceShown) + textRenderer.getWidth(" "),
-                y + slotSize - 10, 0xFFAA00, shadow = false
+            drawGridSlotPrice(
+                context, textRenderer,
+                com.shusheng.cobblemarket.client.formatPriceShort(entry.price),
+                entry.isPoints, x, y, slotSize
             )
         }
 

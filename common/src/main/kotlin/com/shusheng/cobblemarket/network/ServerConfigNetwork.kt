@@ -126,6 +126,10 @@ data class ServerConfigDataPayload(
     val hoverStatsChart: Boolean,
     /** 照片展示开关（默认开，2026-11-20）：关闭后仍可拍照 / 预览，只是「发送到聊天」置灰 */
     val photoEnabled: Boolean,
+    /** 拍照 / 相册总开关（默认开，2026-11-29）：关闭时快速功能界面隐藏相机 + 相册入口 */
+    val photoCaptureEnabled: Boolean,
+    /** 位置传送开关（默认开，2026-11-29）：关闭时隐藏传送入口 + 服务端拦截一切传送请求 */
+    val teleportEnabled: Boolean,
 ) : CustomPayload {
     override fun getId() = ID
     companion object {
@@ -204,6 +208,8 @@ data class ServerConfigDataPayload(
                 b.writeBoolean(p.buyOrderItemEnabled)
                 b.writeBoolean(p.hoverStatsChart)
                 b.writeBoolean(p.photoEnabled)
+                b.writeBoolean(p.photoCaptureEnabled)
+                b.writeBoolean(p.teleportEnabled)
             },
             // 读端用具名参数，读写字段顺序必须一致
             { b -> ServerConfigDataPayload(
@@ -279,6 +285,8 @@ data class ServerConfigDataPayload(
                 buyOrderItemEnabled = b.readBoolean(),
                 hoverStatsChart = b.readBoolean(),
                 photoEnabled = b.readBoolean(),
+                photoCaptureEnabled = b.readBoolean(),
+                teleportEnabled = b.readBoolean(),
             ) }
         )
     }
@@ -376,6 +384,10 @@ data class SaveServerConfigPayload(
     val hoverStatsChart: Boolean,
     /** 照片展示开关（默认开，2026-11-20）：关闭后仍可拍照 / 预览，只是「发送到聊天」置灰 */
     val photoEnabled: Boolean,
+    /** 拍照 / 相册总开关（默认开，2026-11-29）：关闭时快速功能界面隐藏相机 + 相册入口 */
+    val photoCaptureEnabled: Boolean,
+    /** 位置传送开关（默认开，2026-11-29）：关闭时隐藏传送入口 + 服务端拦截一切传送请求 */
+    val teleportEnabled: Boolean,
 ) : CustomPayload {
     override fun getId() = ID
     companion object {
@@ -454,6 +466,8 @@ data class SaveServerConfigPayload(
                 b.writeBoolean(p.buyOrderItemEnabled)
                 b.writeBoolean(p.hoverStatsChart)
                 b.writeBoolean(p.photoEnabled)
+                b.writeBoolean(p.photoCaptureEnabled)
+                b.writeBoolean(p.teleportEnabled)
             },
             // 读端用具名参数，读写字段顺序必须一致
             { b -> SaveServerConfigPayload(
@@ -529,6 +543,8 @@ data class SaveServerConfigPayload(
                 buyOrderItemEnabled = b.readBoolean(),
                 hoverStatsChart = b.readBoolean(),
                 photoEnabled = b.readBoolean(),
+                photoCaptureEnabled = b.readBoolean(),
+                teleportEnabled = b.readBoolean(),
             ) }
         )
     }
@@ -653,6 +669,8 @@ object ServerConfigNetwork {
         buyOrderItemEnabled = CobbleMarketConfig.buyOrderItemEnabled,
         hoverStatsChart = CobbleMarketConfig.hoverStatsChart,
         photoEnabled = CobbleMarketConfig.photoEnabled,
+        photoCaptureEnabled = CobbleMarketConfig.photoCaptureEnabled,
+        teleportEnabled = CobbleMarketConfig.teleportEnabled,
     )
 
     /** 批量应用（钳制规则与各 setter 一致）；eggTrading 走既有 setter（含 save，重复落盘无害） */
@@ -732,6 +750,10 @@ object ServerConfigNetwork {
         CobbleMarketConfig.setHoverStatsChart(p.hoverStatsChart)
         // 照片展示（默认开；只控制「发送到聊天」，拍照 / 预览不受影响）
         CobbleMarketConfig.setPhotoEnabled(p.photoEnabled)
+        // 拍照 / 相册总开关（关闭时快速功能界面隐藏相机 + 相册入口）
+        CobbleMarketConfig.setPhotoCaptureEnabled(p.photoCaptureEnabled)
+        // 位置传送开关（关闭时隐藏传送入口 + 服务端拦截一切传送请求）
+        CobbleMarketConfig.setTeleportEnabled(p.teleportEnabled)
         // 全部字段设完再跑跨项校验：遇见数门槛不得低于捕捉数门槛
         // （保存后回发快照，配置界面的遇见输入框会随之刷新成抬平后的值）
         CobbleMarketConfig.enforceCardApplySeenGuard()

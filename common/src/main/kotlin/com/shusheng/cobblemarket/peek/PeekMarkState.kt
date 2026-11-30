@@ -58,6 +58,14 @@ class PeekMarkState private constructor() : PersistentState() {
         return true
     }
 
+    /** 删除**该目标的全部标记**（服主清理用）；返回删除条数（0 = 本来没有标记） */
+    fun clearAll(target: UUID): Int {
+        val byMap = marks.remove(target) ?: return 0
+        if (byMap.isEmpty()) return 0
+        markDirty()
+        return byMap.size
+    }
+
     /** 标记是低频操作，立刻落盘（崩溃/重启后不丢）；失败只记日志 */
     fun saveNow(server: MinecraftServer) {
         markDirty()

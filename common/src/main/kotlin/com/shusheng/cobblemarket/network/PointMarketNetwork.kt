@@ -116,14 +116,37 @@ data class OpenCustomShopPayload(
     val claimHours: Int = DEFAULT_CLAIM_HOURS,
     /** 整店购买冷却（小时，0 = 不开）—— 只有 `normal` 店用得到 */
     val cooldownHours: Int = 0,
-    /** 商品各自冷却（小时，0 = 不开）—— 只有 `normal` 店用得到 */
-    val itemCooldownHours: Int = 0
+    /** 商品各自冷却（小时，0 = 不开）—— 只有 `normal` 店用（抽奖店的档位冷却已移除） */
+    val itemCooldownHours: Int = 0,
+    /** 抽奖店：每次抽奖价格（0 = 免费）—— 只有 `gacha` 店用得到 */
+    val gachaPrice: Long = 0L,
+    /**
+     * 抽奖店：**空闲展示带**（按奖池真实规则采样的展示用奖品，结构同抽奖结果 SNBT）。
+     * 客户端在奖池区循环滚动展示；非抽奖店 / 空奖池为空（2026-11-29 追加）。
+     */
+    val displayBand: List<String> = emptyList(),
+    /** 抽奖店：**是否提供十连抽**（默认 false = 不提供；关闭时客户端只画「抽一次」按钮，2026-11-29 追加） */
+    val allowTenPull: Boolean = false,
+    /**
+     * 抽奖店：各档位的颜色（0xRRGGBB，0 = 不覆盖）与权重 —— 客户端画**顶部档位概率一览行**
+     * （2026-11-30 追加；两表等长、顺序 = 服务端档位配置顺序，客户端自己按概率排序）。
+     * 非抽奖店 / 没配奖池为空。
+     */
+    val gachaTierColors: List<Int> = emptyList(),
+    val gachaTierWeights: List<Int> = emptyList()
 ) : CustomPayload {
     override fun getId() = ID
 
     companion object {
         /** 名字与 id 的上限同 [CustomShopState.MAX_NAME_LENGTH]（协议层再拦一道） */
         const val MAX_SHOP_TEXT = 64
+
+        /** 空闲展示带：条数上限 / 单条 SNBT 上限（协议层再拦一道；正常 32 条 × ≤几百字节） */
+        const val DISPLAY_BAND_MAX_ENTRIES = 64
+        const val DISPLAY_BAND_MAX_SNBT = 32_768
+
+        /** 档位摘要（颜色 / 权重）条数上限 —— 与 [com.shusheng.cobblemarket.currency.MAX_GACHA_TIERS] 一致 */
+        const val GACHA_TIER_INFO_MAX = com.shusheng.cobblemarket.currency.MAX_GACHA_TIERS
 
         val ID = CustomPayload.Id<OpenCustomShopPayload>(CobbleMarket.id("open_custom_shop"))
         val CODEC: PacketCodec<PacketByteBuf, OpenCustomShopPayload> = PacketCodec.of(
@@ -139,19 +162,66 @@ data class OpenCustomShopPayload(
                 // ⚠ 追加在**末尾**（payload 顺序铁律）
                 b.writeInt(p.cooldownHours)
                 b.writeInt(p.itemCooldownHours)
+                b.writeLong(p.gachaPrice)
+                // ⚠ 追加在**末尾**（payload 顺序铁律）：抽奖店空闲展示带
+                b.writeVarInt(p.displayBand.size)
+                p.displayBand.forEach { b.writeString(it, DISPLAY_BAND_MAX_SNBT) }
+                // ⚠ 追加在**末尾**（payload 顺序铁律）：抽奖店是否提供十连
+                b.writeBoolean(p.allowTenPull)
+                // ⚠ 追加在**末尾**（payload 顺序铁律）：档位颜色 + 权重（顶部概率一览行）
+                b.writeVarInt(p.gachaTierColors.size)
+                p.gachaTierColors.forEach { b.writeInt(it) }
+                b.writeVarInt(p.gachaTierWeights.size)
+                p.gachaTierWeights.forEach { b.writeInt(it) }
             },
-            // ⚠ 读端用具名参数：字段顺序一旦对不上立刻看出来（payload 顺序铁律）
+            // ⚠ 读端顺序必须与写端**逐字段一致**（payload 顺序铁律）。
+            // ⚠⚠ 全部字段**显式逐行读进局部变量**，不要在构造参数里现读 ——
+            //   `displayBand = List(n) { b.readString(...) }` / `allowTenPull = b.readBoolean()`
+            //   这种写法会按**参数求值顺序**在构造时才从缓冲区取字节，插入新字段时极易错位
+            //   （2026-11-30 就栽过：颜色/权重读在展示带前面 ⇒ 右键抽奖 NPC 直接 DecoderException 断连）
             { b ->
+                val shopId = b.readString(MAX_SHOP_TEXT)
+                val shopName = b.readString(MAX_SHOP_TEXT)
+                val shopType = b.readString(MAX_SHOP_TEXT)
+                val returnToAdmin = b.readBoolean()
+                val shopCurrency = b.readString(MAX_SHOP_TEXT)
+                val shopMode = b.readString(MAX_SHOP_TEXT)
+                val claimHours = b.readInt()
+                val cooldownHours = b.readInt()
+                val itemCooldownHours = b.readInt()
+                val gachaPrice = b.readLong()
+                val bandCount = b.readVarInt()
+                if (bandCount < 0 || bandCount > DISPLAY_BAND_MAX_ENTRIES) {
+                    throw IllegalArgumentException("display band size out of range: $bandCount")
+                }
+                val displayBand = List(bandCount) { b.readString(DISPLAY_BAND_MAX_SNBT) }
+                val allowTenPull = b.readBoolean()
+                // 档位颜色 / 权重：与写端顺序一致（末尾），各 ≤ 档位上限
+                val tierColorCount = b.readVarInt()
+                if (tierColorCount < 0 || tierColorCount > GACHA_TIER_INFO_MAX) {
+                    throw IllegalArgumentException("gacha tier color count out of range: $tierColorCount")
+                }
+                val tierColors = List(tierColorCount) { b.readInt() }
+                val tierWeightCount = b.readVarInt()
+                if (tierWeightCount < 0 || tierWeightCount > GACHA_TIER_INFO_MAX) {
+                    throw IllegalArgumentException("gacha tier weight count out of range: $tierWeightCount")
+                }
+                val tierWeights = List(tierWeightCount) { b.readInt() }
                 OpenCustomShopPayload(
-                    shopId = b.readString(MAX_SHOP_TEXT),
-                    shopName = b.readString(MAX_SHOP_TEXT),
-                    shopType = b.readString(MAX_SHOP_TEXT),
-                    returnToAdmin = b.readBoolean(),
-                    shopCurrency = b.readString(MAX_SHOP_TEXT),
-                    shopMode = b.readString(MAX_SHOP_TEXT),
-                    claimHours = b.readInt(),
-                    cooldownHours = b.readInt(),
-                    itemCooldownHours = b.readInt()
+                    shopId = shopId,
+                    shopName = shopName,
+                    shopType = shopType,
+                    returnToAdmin = returnToAdmin,
+                    shopCurrency = shopCurrency,
+                    shopMode = shopMode,
+                    claimHours = claimHours,
+                    cooldownHours = cooldownHours,
+                    itemCooldownHours = itemCooldownHours,
+                    gachaPrice = gachaPrice,
+                    displayBand = displayBand,
+                    allowTenPull = allowTenPull,
+                    gachaTierColors = tierColors,
+                    gachaTierWeights = tierWeights
                 )
             }
         )
@@ -219,7 +289,13 @@ data class CustomShopClaimStatusPayload(
     /** 下次刷新时间（epoch ms）；0 = 还没有进行中的周期（现在就能领） */
     val nextResetAt: Long,
     /** entryId → 剩余可领数量 */
-    val remaining: Map<String, Int>
+    val remaining: Map<String, Int>,
+    /**
+     * 一次性店（`claimHours = 0`，新手礼包）：**永不过期** —— 已领过时 [nextResetAt]
+     * 是其首次领取时间（> 0）、剩余全 0，客户端要显示「已领取」而不是倒计时。
+     * 协议**末尾追加**字段（2026-11-29）。
+     */
+    val claimOnce: Boolean = false
 ) : CustomPayload {
     override fun getId() = ID
 
@@ -235,6 +311,7 @@ data class CustomShopClaimStatusPayload(
                     b.writeString(entryId, OPEN_CLAIM_MAX_ENTRY_ID)
                     b.writeInt(count)
                 }
+                b.writeBoolean(p.claimOnce)
             },
             { b ->
                 val shopId = b.readString(OpenCustomShopPayload.MAX_SHOP_TEXT)
@@ -247,7 +324,7 @@ data class CustomShopClaimStatusPayload(
                 repeat(size) {
                     remaining[b.readString(OPEN_CLAIM_MAX_ENTRY_ID)] = b.readInt()
                 }
-                CustomShopClaimStatusPayload(shopId, nextResetAt, remaining)
+                CustomShopClaimStatusPayload(shopId, nextResetAt, remaining, b.readBoolean())
             }
         )
     }
@@ -1204,6 +1281,7 @@ fun pointMarketErrorText(error: PointMarketError, currency: MarketCurrency = Mar
         PointMarketError.MAIN_SHOP_DISABLED -> "cobblemarket.points.store.err.main_shop_disabled"
         PointMarketError.NOT_FOR_SALE -> "cobblemarket.points.store.err.not_for_sale"
         PointMarketError.NOT_A_CLAIM_SHOP -> "cobblemarket.points.store.err.not_a_claim_shop"
+        PointMarketError.CLAIM_ONCE_DONE -> "cobblemarket.points.store.err.claim_once_done"
         // 冷却的详细提示（带剩余时间）在购买回执处单独拼；这里只是兜底
         PointMarketError.ON_COOLDOWN -> "cobblemarket.points.store.err.on_cooldown_simple"
         PointMarketError.ONE_PER_PURCHASE -> "cobblemarket.points.store.err.one_per_purchase"
@@ -1970,7 +2048,19 @@ object PointMarketNetwork {
             player,
             OpenCustomShopPayload(
                 shop.id, shop.name, shop.type.id, returnToAdmin, shop.currency.name,
-                shop.mode.id, shop.claimHours, shop.cooldownHours, shop.itemCooldownHours
+                shop.mode.id, shop.claimHours, shop.cooldownHours, shop.itemCooldownHours,
+                shop.gachaPrice,
+                // 抽奖店：空闲展示带（按奖池真实规则采样，界面平时循环滚动展示）
+                if (shop.mode == CustomShopMode.GACHA) {
+                    com.shusheng.cobblemarket.currency.GachaService.buildDisplayBand(player.server, shop)
+                } else {
+                    emptyList()
+                },
+                // 抽奖店是否提供十连（客户端据此只画「抽一次」按钮；服务端 roll 是最终判据）
+                shop.allowTenPull,
+                // 抽奖店：各档位颜色 + 权重（客户端画顶部概率一览行；非抽奖店为空）
+                if (shop.mode == CustomShopMode.GACHA) shop.gachaTiers.map { it.color } else emptyList(),
+                if (shop.mode == CustomShopMode.GACHA) shop.gachaTiers.map { it.weight } else emptyList()
             )
         )
         // 领取店：把本玩家的周期状态一并下发（每格还能领几个 / 何时刷新）
@@ -2038,7 +2128,11 @@ object PointMarketNetwork {
     /** 组装某个玩家在一家领取店的当前周期状态（每格剩余 + 下次刷新时间） */
     fun buildClaimStatus(player: ServerPlayerEntity, shop: CustomShop): CustomShopClaimStatusPayload {
         val now = System.currentTimeMillis()
-        val periodMs = shop.claimHours.coerceIn(1, MAX_CLAIM_HOURS) * 3_600_000L
+        // 0 = 一次性店（新手礼包）：periodMs 传 0 ⇒ 领过的进度永不过期。
+        // ⚠ 别 coerceIn(1, …)：0 会变成"每小时刷新"，等于无限领
+        val claimOnce = shop.claimHours <= 0
+        val periodMs = if (claimOnce) 0L
+        else shop.claimHours.coerceIn(1, MAX_CLAIM_HOURS) * 3_600_000L
         val state = CustomShopClaimState.get(player.server)
         val period = state.periodFor(shop.id, player.uuid, now, periodMs)
         val remaining = LinkedHashMap<String, Int>()
@@ -2048,8 +2142,10 @@ object PointMarketNetwork {
                 if (entry.stock > 0) remaining[entry.entryId] = state.remaining(period, entry.entryId, entry.stock)
             }
         }
+        // 一次性店已领过时：nextResetAt = 首次领取时间（> 0），remaining 全 0；
+        // 客户端按 [claimOnce] + nextResetAt > 0 判「已领取」，**不能**按"到期补满"处理
         return CustomShopClaimStatusPayload(
-            shop.id, state.nextResetAt(shop.id, player.uuid, periodMs), remaining
+            shop.id, state.nextResetAt(shop.id, player.uuid, periodMs), remaining, claimOnce
         )
     }
 

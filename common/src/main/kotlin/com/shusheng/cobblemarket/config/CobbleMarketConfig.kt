@@ -177,6 +177,21 @@ object CobbleMarketConfig {
      */
     var photoEnabled: Boolean = true
         private set
+
+    /**
+     * **拍照 / 相册总开关**（默认开，2026-11-29 用户定）：关闭时快速功能界面**隐藏相机与相册按钮**
+     * （入口整个消失），服务端同时拒绝照片上传。与 [photoEnabled] 是「总开关 + 子开关」——
+     * 总开关关闭时连拍照入口都没有；[photoEnabled] 只控制「发送到聊天」这一步。
+     */
+    var photoCaptureEnabled: Boolean = true
+        private set
+
+    /**
+     * **位置传送开关**（默认开，2026-11-29 用户定）：关闭时快速功能界面**隐藏位置传送按钮**，
+     * 服务端拒绝一切传送相关请求（打开状态 / 使用 / 申请 / 审核 / 编辑 / 删除）。
+     */
+    var teleportEnabled: Boolean = true
+        private set
     /**
      * RP 总开关（**默认开**，2026-10-25 用户定）。关闭后玩家设置价格的界面不出现RP 按钮，
      * 除RP 主商城外的任何地方都不能用RP 交易。
@@ -288,8 +303,9 @@ object CobbleMarketConfig {
     var pointsRankingExportMinutes: Int = 5
         private set
     /**
-     * 展示冷却（秒）：每个玩家两次展示之间要等待多久；精灵 / ID 卡 / 物品三种展示**共用**同一个冷却。
-     * 默认 10，允许 1~3600（设 0 等于完全不限流，会被刷屏）。服务器配置界面可改。
+     * 展示 / 打赏冷却（秒）：每个玩家两次展示（或照片打赏）之间要等待多久；
+     * 精灵 / ID 卡 / 物品三种展示与**照片打赏共用**同一个冷却。默认 10，允许 1~3600
+     * （设 0 等于完全不限流，会被刷屏）。服务器配置界面可改。
      */
     var shareCooldownSeconds: Int = 10
         private set
@@ -588,6 +604,18 @@ object CobbleMarketConfig {
     /** 照片展示开关切换并落盘（仅服务端配置界面调用） */
     fun setPhotoEnabled(v: Boolean) {
         photoEnabled = v
+        save()
+    }
+
+    /** 拍照 / 相册总开关切换并落盘（仅服务端配置界面调用；关闭时隐藏相机 + 相册入口） */
+    fun setPhotoCaptureEnabled(v: Boolean) {
+        photoCaptureEnabled = v
+        save()
+    }
+
+    /** 位置传送开关切换并落盘（仅服务端配置界面调用；关闭时隐藏传送入口 + 服务端拦截） */
+    fun setTeleportEnabled(v: Boolean) {
+        teleportEnabled = v
         save()
     }
 
@@ -1041,6 +1069,9 @@ object CobbleMarketConfig {
                 shareEnabled = data["shareEnabled"] as? Boolean ?: true
                 // 照片展示开关：无字段（旧配置）按新默认「开」
                 photoEnabled = data["photoEnabled"] as? Boolean ?: true
+                // 拍照 / 相册总开关、位置传送开关：无字段（旧配置）按新默认「开」
+                photoCaptureEnabled = data["photoCaptureEnabled"] as? Boolean ?: true
+                teleportEnabled = data["teleportEnabled"] as? Boolean ?: true
                 // 展示冷却（秒）：1~3600，缺省 10；非法值钳到范围而不是整份配置读取失败
                 shareCooldownSeconds =
                     ((data["shareCooldownSeconds"] as? Number)?.toInt() ?: 10).coerceIn(1, 3600)
@@ -1178,7 +1209,9 @@ object CobbleMarketConfig {
                 "rpAsQuestCurrency" to "「give/take 权限下放」开关（默认关闭）：打开后**玩家身份的 OP（命令等级 ≥ 2）也能发放 / 回收 RP**。用在「RP 当任务奖励」的场景 —— FTB 之类的任务模组要把 RP 发给玩家，而它们**以完成任务的普通玩家身份**执行命令（既不是服主、也不是控制台），不开这个开关就永远被拒；打开后在 FTB 里写 `/market points give @s N` 即可自动到账。⚠ 打开 = 接受「任何玩家 OP 都能发 RP」（/op 可被传递给任何人）；只把 RP 当充值货币、由服主手动发放时请保持关闭。⚠ 只作用于 /market points give|take 两条命令，不影响权限授予等其他服主专属命令 / \"delegate give/take\" switch (off by default): when on, **player-ops (permission level 2+) can also grant/take RP**. Meant for the \"RP as a quest reward\" setup — quest mods like FTB hand RP to players but run their commands **as the completing player**, who is neither the owner nor the console, so they are always refused unless this is on. With it on, write `/market points give @s N` in FTB and it just works. ⚠ Turning it on accepts that **any player-op can grant RP** (/op is transferable to anyone); keep it off if RP is a top-up currency granted only by you. ⚠ It only affects the /market points give|take commands, not permission grants or other owner-only commands",
                 "shareEnabled" to "玩家展示开关（默认开启）：开启后玩家可把精灵/物品展示到全服聊天（悬停看详情），冷却时间见 shareCooldownSeconds（默认 10 秒）。关闭后展示按钮不再生效 / Player showcase switch (on by default): players can showcase Pokémon/items to server chat (hover for details); the cooldown is shareCooldownSeconds (default 10 seconds). When off, the showcase button stops working",
                 "photoEnabled" to "照片展示开关（默认开启）：只控制「发送到聊天」——关闭后玩家仍可拍照、预览、起名、选位置，但确认界面的「发送到聊天」按钮置灰（点击提示已关闭）且服务端拒绝上传。与 shareEnabled 是总开关 + 子开关的关系（总开关关闭时照片同样不能发送）。冷却共用 shareCooldownSeconds / Photo sharing switch (on by default): controls the \"send to chat\" step only — players can still take photos, preview them, name them and pick a location, but the send button is greyed out (with a hint) and the server rejects uploads. It is a sub-switch of shareEnabled (turning the showcase master switch off also blocks photos). Shares shareCooldownSeconds",
-                "shareCooldownSeconds" to "展示冷却秒数（默认 10，范围 1~3600）：每个玩家两次展示之间的等待时间，精灵 / ID 卡 / 物品三种展示共用。设得太小会让全服播报刷屏 / Showcase cooldown in seconds (default 10, range 1–3600): the wait between two showcases by the same player; Pokémon / ID card / item showcases share this cooldown. Too small a value floods server chat",
+                "photoCaptureEnabled" to "拍照 / 相册总开关（默认开启）：关闭后快速功能界面**隐藏相机与相册两个按钮**（入口整个消失），服务端同时拒绝照片上传。与 photoEnabled 是总开关 + 子开关：本开关关闭时连拍照入口都没有；photoEnabled 只控制「发送到聊天」 / Photo capture / album master switch (on by default): when off, the quick showcase screen **hides both the camera and the album buttons** (the entry points disappear entirely) and the server rejects photo uploads. It is the master switch over photoEnabled, which only controls the \"send to chat\" step",
+                "teleportEnabled" to "位置传送开关（默认开启）：关闭后快速功能界面**隐藏位置传送按钮**，服务端拒绝一切传送相关请求（打开状态 / 使用 / 申请 / 审核 / 编辑 / 删除） / Teleport switch (on by default): when off, the quick showcase screen hides the teleport button, and the server rejects every teleport-related request (opening, using, applying, reviewing, editing, deleting)",
+                "shareCooldownSeconds" to "展示 / 打赏冷却秒数（默认 10，范围 1~3600）：每个玩家两次展示（或照片打赏）之间的等待时间，精灵 / ID 卡 / 物品三种展示与照片打赏共用。设得太小会让全服播报刷屏 / Showcase / tip cooldown in seconds (default 10, range 1–3600): the wait between two showcases (or photo tips) by the same player; Pokémon / ID card / item showcases and photo tips share this cooldown. Too small a value floods server chat",
                 "pointsMainShopEnabled" to "主 RP 商城开关（默认关闭，需 pointsEnabled 同时开启）：关闭后入口界面的 RP 商城按钮置灰、主商城不可购买；自定义 NPC 商店完全不受影响，只用 NPC 商店时可以关掉空的主商城。⚠ 旧配置没有这个键时跟随 pointsEnabled / Main RP Shop switch (off by default, requires pointsEnabled too): when off, the RP Shop entry is greyed out and nothing can be bought from it; custom NPC shops are completely unaffected, so owners who only use NPC shops can hide the empty main shop. ⚠ Configs without this key follow pointsEnabled",
                 "pointsShop.enabled" to "游戏内充值开关（默认关闭，需 pointsEnabled 同时开启）。国内小服主普遍用个人收款码，而个人收款码没有支付回调——本功能**不做自动收款**，只把对账成本压到最低：玩家在游戏内下单（实付金额就是档位标价 + 6 位订单号）→ 扫码付款 → 点「我已支付」→ 服主对着账单点确认发放。⚠ 模组无法判断是否真的付了款，「我已支付」只是玩家的声明：**未确认一律不发放** / In-game top-up switch (off by default, requires pointsEnabled too). Personal payment QR codes have no payment callback, so this feature does NOT collect payments automatically — it only minimizes reconciliation work: the player orders in game (paying the list price, with a 6-char order number) → scans the QR → pays → taps \"I have paid\" → the owner checks the bill and confirms the grant. ⚠ The mod cannot tell whether a payment actually happened: \"I have paid\" is a claim, and nothing is granted until the owner confirms",
                 "pointsShop.payQrImage" to "收款码图片文件名（放在 config/cobblemarket/qr/ 下，如 pay.png；PNG 格式，单张 ≤512KB、像素 ≤2048×2048，收款码本身是正方形、512×512 左右就够）。**留空 = 走全局默认**。图片由服务端读取后下发给客户端绘制；订单号与实付金额由模组**动态绘制在图片旁**（不写进图片文件），防止玩家截图转给别人代付后认领。⚠ 每个档位还能在「RP 配置」界面里配**自己的**收款码（微信/支付宝的『设置金额』码），配了的那一档用那张码，实付金额同样是标价 / Payment QR image file name under config/cobblemarket/qr/ (e.g. pay.png; PNG, 512KB max and 2048x2048 pixels max — a payment QR is square, 512x512 is plenty). **Leave blank to fall back to the global default.** The server reads it and sends it to clients for drawing; the order number and exact amount are drawn by the mod next to the image (never baked into the file), so a shared screenshot cannot be claimed by someone else. ⚠ Each tier can also have its OWN QR image (set it in the in-game RP Config screen) — a \"fixed amount\" code from your payment app; that tier then use its own code, still charging the list price",
@@ -1259,6 +1292,8 @@ object CobbleMarketConfig {
             "buyOrderItemEnabled" to buyOrderItemEnabled,
             "shareEnabled" to shareEnabled,
             "photoEnabled" to photoEnabled,
+            "photoCaptureEnabled" to photoCaptureEnabled,
+            "teleportEnabled" to teleportEnabled,
             "shareCooldownSeconds" to shareCooldownSeconds,
             "pointsEnabled" to pointsEnabled,
             "pointsMainShopEnabled" to pointsMainShopEnabled,

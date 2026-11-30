@@ -2,6 +2,7 @@ package com.shusheng.cobblemarket.screen
 
 import com.shusheng.cobblemarket.client.ClientPermissionCache
 import com.shusheng.cobblemarket.client.OVERVIEW_ICON_W
+import com.shusheng.cobblemarket.client.PlayTimeText
 import com.shusheng.cobblemarket.client.PlayerOverviewCache
 import com.shusheng.cobblemarket.client.PointsStateCache
 import com.shusheng.cobblemarket.client.TooltipPlacement
@@ -67,6 +68,8 @@ class PlayerOverviewScreen : Screen(Text.translatable("cobblemarket.overview.tit
         INTEREST("interest"),
         LISTINGS("listings"),
         VOLUME("volume"),
+        /** 本服累计在线时长（2026-11-26）—— 数值字段，默认降序 */
+        PLAY_TIME("play_time"),
         /** ⚠ PCO 余额 —— **只有装了 Cobblemon Economy 才有这个概念**，没装的服不列这个选项 */
         PCO("pco"),
         DEX_SEEN("dex_seen"),
@@ -319,6 +322,7 @@ class PlayerOverviewScreen : Screen(Text.translatable("cobblemarket.overview.tit
         SortField.INTEREST -> r.depositInterest
         SortField.LISTINGS -> (r.pokemonListings + r.itemListings + r.activeAuctions + r.openBuyOrders).toLong()
         SortField.VOLUME -> r.totalVolume
+        SortField.PLAY_TIME -> r.playTimeTicks?.toLong()
         SortField.PCO -> r.pcoBalance
         SortField.DEX_SEEN -> r.dexSeen?.toLong()
         SortField.DEX_CAUGHT -> r.dexCaught?.toLong()
@@ -336,6 +340,7 @@ class PlayerOverviewScreen : Screen(Text.translatable("cobblemarket.overview.tit
         SortField.LISTINGS ->
             Text.literal(((r.pokemonListings + r.itemListings + r.activeAuctions + r.openBuyOrders)).toString())
         SortField.VOLUME -> Text.literal(formatPriceLong(r.totalVolume))
+        SortField.PLAY_TIME -> r.playTimeTicks?.let { PlayTimeText.compact(it) } ?: Text.literal(noneValue())
         SortField.PCO -> Text.literal(r.pcoBalance?.let { formatPriceLong(it) } ?: noneValue())
         SortField.DEX_SEEN -> Text.literal(r.dexSeen?.toString() ?: noneValue())
         SortField.DEX_CAUGHT -> Text.literal(r.dexCaught?.toString() ?: noneValue())
@@ -458,7 +463,15 @@ class PlayerOverviewScreen : Screen(Text.translatable("cobblemarket.overview.tit
 
             // 悬停窗 = 行的完整版（方案第二节那一整张表）
             if (!peekHovered && hoveredRow in visible.indices) {
-                renderOverviewTooltip(context, visible[hoveredRow], mouseX, mouseY)
+                // ⚠ 翻转判定必须用**行中心**（不是鼠标 y）：TooltipPlacement 默认按 24px 屏幕格吸附，
+                //   而本列表行从 86 开始、与屏幕格**不对齐** ⇒ 鼠标在同一行内上下移动也会跨格、
+                //   判定在「上方 / 下方」之间翻转，悬停窗上下跳（2026-11-27 用户实测：
+                //   被打了两个标记的玩家悬停窗更高、两侧只放得下一侧时才明显；没有标记的窗口矮，
+                //   两侧都放得下所以看不出来）。行中心 = startY + 行下标 × 行高 + 行高 / 2。
+                renderOverviewTooltip(
+                    context, visible[hoveredRow], mouseX, mouseY,
+                    anchorY = startY + hoveredRow * rowHeight + rowHeight / 2
+                )
             }
         }
 
@@ -569,7 +582,13 @@ class PlayerOverviewScreen : Screen(Text.translatable("cobblemarket.overview.tit
 
     // ── 悬停窗：行文本走 `overviewLines`（与市场 ID 卡**共用同一份**，见 client/OverviewText.kt）──
 
-    private fun renderOverviewTooltip(context: DrawContext, r: PlayerOverviewRow, mouseX: Int, mouseY: Int) {
+    private fun renderOverviewTooltip(
+        context: DrawContext,
+        r: PlayerOverviewRow,
+        mouseX: Int,
+        mouseY: Int,
+        anchorY: Int,
+    ) {
         val lines = overviewLines(r)
         // ⚠ 金额行行尾还要补货币单位 ⇒ 宽度得把它算进去，否则单位会顶出面板右缘
         //   （2026-10-16 用户实测报「货币符号超出右侧边框」）
@@ -590,7 +609,9 @@ class PlayerOverviewScreen : Screen(Text.translatable("cobblemarket.overview.tit
         val (tx, ty) = TooltipPlacement.place(
             mouseX = mouseX, mouseY = mouseY,
             textW = maxWidth, textH = contentH + padding, pad = padding,
-            screenW = width, screenH = height
+            screenW = width, screenH = height,
+            // 翻转判定锚定到**这一行的中心** —— 鼠标在行内上下移动不会跨格翻转（见调用点说明）
+            anchorY = anchorY,
         ) ?: return
 
         context.matrices.push()

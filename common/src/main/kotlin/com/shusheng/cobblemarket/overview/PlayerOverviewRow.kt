@@ -107,6 +107,18 @@ data class PlayerOverviewRow(
      * ⚠ 末尾追加 + 默认值：payload 顺序铁律，两端同版。
      */
     val marks: List<PlayerMarkInfo> = emptyList(),
+
+    /**
+     * **本服累计在线时长**（tick，原版统计 `minecraft:play_time`；2026-11-26）。
+     *
+     * - 在线玩家 = 实时读（`ServerPlayerEntity.statHandler`）
+     * - 离线玩家 = 读下线快照（[com.shusheng.cobblemarket.overview.PlayerSnapshotState]）
+     * - **null = 未知**（离线且没有快照 / 老快照还没补上）—— 界面显示「—」、排序时恒排最后
+     *
+     * ⚠ 与主货币余额**同一条口径**：在线实时、离线读快照（离线期间不会再涨，快照即真实值）。
+     * ⚠ 追加在末尾 + 默认 null：payload 顺序铁律，两端同版。
+     */
+    val playTimeTicks: Int? = null,
 )
 
 /** 一条可疑标记（总览行用的精简版；与快速功能面板共用同一份服务端数据） */

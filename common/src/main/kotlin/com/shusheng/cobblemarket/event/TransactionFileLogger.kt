@@ -229,6 +229,8 @@ object TransactionFileLogger {
         TransactionType.RETURN -> if (lang == "zh_cn") "退还" else "Returned"
         TransactionType.ORDER -> if (lang == "zh_cn") "求购" else "Order"
         TransactionType.CLAIM -> if (lang == "zh_cn") "领取" else "Claimed"
+        TransactionType.TIP -> if (lang == "zh_cn") "打赏" else "Tipped"
+        TransactionType.GACHA -> if (lang == "zh_cn") "抽奖" else "Draw"
     }
 
     /**
@@ -305,6 +307,8 @@ object TransactionFileLogger {
         "Returned" -> TransactionType.RETURN
         "Order" -> TransactionType.ORDER
         "Claimed" -> TransactionType.CLAIM
+        "Tipped" -> TransactionType.TIP
+        "Draw" -> TransactionType.GACHA
         else -> null
     }
 
@@ -344,7 +348,8 @@ object TransactionFileLogger {
                     //   三种历史写法都要认：新格式（带命名空间）、老账本的裸名、本就是完整 key 的
                     val speciesRaw = fields[if (hasUuid) 7 else 5].removePrefix("'")
                     val species = when {
-                        fields[2] == "ITEM" -> speciesRaw
+                        // 物品 id / 照片名都是**原样字符串**，不走物种 key 的补全
+                        fields[2] == "ITEM" || fields[2] == "PHOTO" -> speciesRaw
                         speciesRaw.contains(".species.") -> speciesRaw
                         // 带命名空间 ⇒ 走与商城写入同一个入口（解析得到就用物种自己的 key，
                         // 解析不到就按该命名空间拼）—— 附属模组的物种靠这一步保住命名空间
@@ -372,7 +377,11 @@ object TransactionFileLogger {
                     out.add(TransactionRecord(
                         timestamp = timestamp,
                         type = type,
-                        category = if (fields[2] == "ITEM") TransactionCategory.ITEM else TransactionCategory.POKEMON,
+                        category = when (fields[2]) {
+                            "ITEM" -> TransactionCategory.ITEM
+                            "PHOTO" -> TransactionCategory.PHOTO
+                            else -> TransactionCategory.POKEMON
+                        },
                         sellerUuid = sellerUuid ?: LEGACY_RECORD_UUID,
                         sellerName = seller,
                         buyerUuid = buyerUuid,  // 旧行 null：BUY 判定回退名字

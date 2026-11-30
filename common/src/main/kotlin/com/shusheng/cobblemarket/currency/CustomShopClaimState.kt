@@ -13,6 +13,8 @@ import java.util.UUID
  *
  * 口径（用户 2026-10-23 拍板）：
  * - **滚动冷却**：玩家第一次领到东西时开始计时，满 [CustomShop.claimHours] 小时重置
+ * - **一次性店**（[CustomShop.claimHours] = 0，新手礼包，2026-11-29 用户拍板）：
+ *   领过即永久锁定（[Period.once]），记录不参与「一年未动清理」——一年后也不能重领
  * - 每个玩家每格的可领数量 = 条目 `stock`（**每期每人**，不是全服库存）；领到多少记多少
  * - **不叠加**：过期未领的部分直接作废（重置时清空），不会和下一期累加
  * - 装不下的留在商店里（本期还能再领），不另开邮箱 —— 见 [PointMarketService.claim]
@@ -27,7 +29,13 @@ class CustomShopClaimState private constructor() : PersistentState() {
         /** 本周期开始时间（epoch ms，第一次领到时写入）；0 = 还没有任何进度 */
         var startedAt: Long = 0L,
         /** `entryId → 已领数量` */
-        internal val claimed: MutableMap<String, Int> = mutableMapOf()
+        internal val claimed: MutableMap<String, Int> = mutableMapOf(),
+        /**
+         * 这条进度属于**一次性店**（`claimHours = 0`，新手礼包）：永不过期、
+         * 也不参与「一年未动清理」—— 否则一年后玩家能再领一次。
+         * 新 NBT 键（旧档缺键 = false），只增不改。
+         */
+        var once: Boolean = false
     )
 
     /** `"shopId|uuid"` → 进度（只存有领取记录的；没进度 = 全新，可领满） */
@@ -37,12 +45,17 @@ class CustomShopClaimState private constructor() : PersistentState() {
      * 取这个玩家在这家店的**当前周期**；已过期就原地开新周期（清空计数）。
      * ⚠ 服务器时钟**回拨**不算过期：只把周期起点顺延到「现在」、**保留**已领计数（见下方注释）。
      *
+     * **`periodMillis <= 0` = 一次性店**（新手礼包，`claimHours = 0`）：领过（`startedAt > 0`）
+     * 就**永不过期** —— 每个玩家只能领一次；没领过返回空周期（照常可领）。
+     *
      * ⚠ 还没领过任何东西时返回的 [Period] **不会写进表里**（`startedAt = 0`）——
      *   只有真的领到东西才 [recordClaim]，避免"点一下没空间也占用了一个周期"。
      */
     fun periodFor(shopId: String, playerUuid: UUID, now: Long, periodMillis: Long): Period {
         val existing = periods[key(shopId, playerUuid)]
         if (existing == null) return Period()
+        // 一次性店：领过的进度永远有效（不重置、不累积 —— 本来就是满额领一次）
+        if (periodMillis <= 0L) return existing
         if (existing.startedAt <= 0L || now - existing.startedAt >= periodMillis) {
             // 过期：开新周期（把已领清零，未领的部分**不累积**）
             existing.startedAt = 0L
@@ -66,14 +79,17 @@ class CustomShopClaimState private constructor() : PersistentState() {
     /**
      * 记一次**实际交付成功**的领取。
      * [delivered] 必须 > 0 —— 没领到就不该开启周期。
+     * [once] = 一次性店（`claimHours = 0`）的领取：记录打上标记，永不过期、不参与存档清理。
      */
     fun recordClaim(
-        shopId: String, playerUuid: UUID, period: Period, entryId: String, delivered: Int, now: Long
+        shopId: String, playerUuid: UUID, period: Period, entryId: String, delivered: Int, now: Long,
+        once: Boolean = false
     ) {
         if (delivered <= 0) return
         val key = key(shopId, playerUuid)
         if (periods[key] !== period) periods[key] = period
         if (period.startedAt <= 0L) period.startedAt = now
+        if (once) period.once = true
         period.claimed[entryId] = (period.claimed[entryId] ?: 0) + delivered
         markDirty()
     }
@@ -108,14 +124,17 @@ class CustomShopClaimState private constructor() : PersistentState() {
     // ── 存档 ──
 
     override fun writeNbt(nbt: NbtCompound, registryLookup: RegistryWrapper.WrapperLookup): NbtCompound {
-        // 一年没动过的周期直接清掉：文件不随玩家数无界增长（过期本来就等于"重新开始"）
+        // 一年没动过的周期直接清掉：文件不随玩家数无界增长（过期本来就等于"重新开始"）。
+        // ⚠ 一次性店（[Period.once]）的记录**不能清** —— 清了等于一年后让玩家重领一次新手礼包
         val cutoff = System.currentTimeMillis() - 370L * 24L * 3600L * 1000L
-        periods.entries.removeAll { it.value.startedAt in 1L..cutoff }
+        periods.entries.removeAll { !it.value.once && it.value.startedAt in 1L..cutoff }
         val list = NbtList()
         periods.forEach { (key, period) ->
             val c = NbtCompound()
             c.putString("key", key)
             c.putLong("startedAt", period.startedAt)
+            // 新键、true 才写：普通周期店的记录不带它（旧版本读不到也无所谓）
+            if (period.once) c.putBoolean("once", true)
             val claimed = NbtList()
             period.claimed.forEach { (entryId, count) ->
                 val e = NbtCompound()
@@ -136,7 +155,11 @@ class CustomShopClaimState private constructor() : PersistentState() {
                 val c = element as NbtCompound
                 val rawKey = c.getString("key")
                 if (rawKey.isEmpty()) return@forEach
-                val period = Period(startedAt = if (c.contains("startedAt")) c.getLong("startedAt") else 0L)
+                val period = Period(
+                    startedAt = if (c.contains("startedAt")) c.getLong("startedAt") else 0L,
+                    // 新键：旧档缺键 = false（普通周期店）
+                    once = c.contains("once") && c.getBoolean("once")
+                )
                 c.getList("claimed", NbtList.COMPOUND_TYPE.toInt()).forEach { ce ->
                     val e = ce as NbtCompound
                     val entry = e.getString("entry")

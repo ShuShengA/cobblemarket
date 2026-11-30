@@ -68,8 +68,38 @@ object PokemonIconRenderer {
         useScissor: Boolean = true,
         clip: IntArray? = null,
         centerAnchorY: Boolean = false
+    ) = draw(
+        context, renderable, state,
+        x.toFloat(), y.toFloat(), size.toFloat(),
+        delta, animate, preview, useScissor, clip, centerAnchorY
+    )
+
+    /**
+     * **浮点版**（参数含义同上）：`x / y / size` 允许小数。
+     *
+     * 奖池带这类**连续移动 + 连续缩放**的场合必须走这版 —— 整数尺寸每变 1px 才动一档，
+     * 慢速缩小时看起来「一点一点地跳」（2026-11-29 用户报）。
+     * 注册表 / 裁剪框本来就需要整数，各自取整即可；动画中心（头部跟随）用浮点精确值，不受影响。
+     */
+    fun draw(
+        context: DrawContext,
+        renderable: RenderablePokemon,
+        state: PosableState,
+        x: Float,
+        y: Float,
+        size: Float,
+        delta: Float,
+        animate: Boolean,
+        preview: Boolean = false,
+        useScissor: Boolean = true,
+        clip: IntArray? = null,
+        centerAnchorY: Boolean = false
     ) {
-        IconRegistry.register(renderable, state, x, y, size)
+        IconRegistry.register(
+            renderable, state,
+            kotlin.math.floor(x).toInt(), kotlin.math.floor(y).toInt(),
+            kotlin.math.round(size).toInt()
+        )
 
         val rotation = iconRotation()
 
@@ -94,13 +124,20 @@ object PokemonIconRenderer {
         val matrices = context.matrices
         // 裁剪框：自定义的优先，否则按 useScissor 走全项目统一的「图标外扩 4px」。
         // ⚠ 收在一个变量里 → 开/关永远是配对的，不会出现「开了没关」（NineSliceButton 那边踩过）
-        val scissor = clip ?: if (useScissor) intArrayOf(x - 4, y - 4, x + size + 4, y + size + 4) else null
+        val scissor = clip ?: if (useScissor) intArrayOf(
+            kotlin.math.floor(x).toInt() - 4, kotlin.math.floor(y).toInt() - 4,
+            kotlin.math.ceil(x + size).toInt() + 4, kotlin.math.ceil(y + size).toInt() + 4
+        ) else null
         matrices.push()
         try {
             if (scissor != null) {
                 context.enableScissor(scissor[0], scissor[1], scissor[2], scissor[3])
             }
-            matrices.translate(x + size / 2.0, y + if (centerAnchorY) size / 2.0 else 1.0, 0.0)
+            matrices.translate(
+                (x + size / 2f).toDouble(),
+                (y + if (centerAnchorY) size / 2f else 1f).toDouble(),
+                0.0
+            )
             matrices.scale(size / 25f * 2.5f, size / 25f * 2.5f, 1f)
             // ⚠ 照庆祝动画的做法（CardCelebrationAnimation.renderOverlay，2026-10-03）：
             //   先 flush 已排队的 GUI、再清掉深度缓冲 —— 否则 3D 模型会被残留深度切掉一部分

@@ -32,6 +32,8 @@ class HistoryScreen(
     /** 商店记录模式：只查这家店（[claimOnly] 决定查出售还是领取）；null = 普通 / 全服历史 */
     private val shopId: String? = null,
     private val claimOnly: Boolean = false,
+    /** 抽奖店的记录（2026-11-28）：与 [claimOnly] 互斥，都 false = 出售记录 */
+    private val gachaOnly: Boolean = false,
     /** 商店记录模式的标题（商店名 / 主商城标题）；普通模式不传 */
     private val shopTitle: Text? = null,
     /** 从商店界面进来的：返回按钮回到那个界面，而不是管理面板 / 市场入口 */
@@ -39,7 +41,11 @@ class HistoryScreen(
 ) : Screen(
     shopTitle?.let {
         Text.translatable(
-            if (claimOnly) "cobblemarket.shop_history.claim_title" else "cobblemarket.shop_history.sale_title",
+            when {
+                gachaOnly -> "cobblemarket.shop_history.gacha_title"
+                claimOnly -> "cobblemarket.shop_history.claim_title"
+                else -> "cobblemarket.shop_history.sale_title"
+            },
             it
         )
     } ?: Text.translatable(if (showAll) "cobblemarket.history.all_title" else "cobblemarket.history.title")
@@ -96,7 +102,7 @@ class HistoryScreen(
         ))
 
         if (!requested) {
-            if (shopId != null) sendToServer(RequestShopHistoryPayload(shopId, claimOnly))
+            if (shopId != null) sendToServer(RequestShopHistoryPayload(shopId, claimOnly, gachaOnly))
             else sendToServer(RequestHistoryPayload(showAll))
             requested = true
         }
@@ -139,6 +145,7 @@ class HistoryScreen(
             val emptyKey = when {
                 shopId == null -> "cobblemarket.history.empty"
                 claimOnly -> "cobblemarket.shop_history.claim_empty"
+                gachaOnly -> "cobblemarket.shop_history.gacha_empty"
                 else -> "cobblemarket.shop_history.sale_empty"
             }
             context.drawCenteredTextWithShadow(textRenderer,
@@ -196,6 +203,11 @@ class HistoryScreen(
                 // 买入 / 领取都是「东西从哪来」→ 画来源 + 箭头；领取者是玩家自己，不画「→ 自己」
                 e.type == "BUY" || e.type == "CLAIM" ->
                     Text.literal("").append(sellerTextOf(e)).append(" →")
+                // 打赏：被打赏者视角「打赏者 →」；打赏者视角「→ 被打赏者」（钱给了谁）
+                e.type == "TIP" ->
+                    if (e.buyerName.isNotEmpty()) Text.literal("").append(Text.literal(e.buyerName)).append(" →")
+                    else null
+                e.type == "TIP_SENT" -> Text.literal("").append("→ ").append(sellerTextOf(e))
                 e.buyerName.isNotEmpty() -> Text.literal("→ ${e.buyerName}")
                 else -> null
             }
@@ -215,9 +227,17 @@ class HistoryScreen(
             val middle = TextUtil.truncateStyled(
                 Text.literal("").apply {
                     if (drawBuyer) {
-                        append(sellerTextOf(e))
-                        append(buyerTextOf(e))
-                        append(" ")
+                        if (e.type == "TIP" || e.type == "TIP_SENT") {
+                            // 打赏流向与买卖相反：钱从打赏者（buyer）到被打赏者（seller）
+                            append(Text.literal(e.buyerName))
+                            append(" → ")
+                            append(sellerTextOf(e))
+                            append(" ")
+                        } else {
+                            append(sellerTextOf(e))
+                            append(buyerTextOf(e))
+                            append(" ")
+                        }
                     }
                     append(speciesNameText(e))
                 },
@@ -248,7 +268,13 @@ class HistoryScreen(
                 Text.literal("")
                     .append(Text.literal("[${typeTextOf(e)}]").styled { it.withColor(typeColor(e.type)) })
                     .append(Text.literal(" $fullTime").styled { it.withColor(0x888888) }),
-                Text.literal("").append(sellerTextOf(e)).append(buyerTextOf(e)),
+                if (e.type == "TIP" || e.type == "TIP_SENT") {
+                    // 打赏的流向与买卖相反：打赏者 → 被打赏者（与行内同一方向）
+                    Text.literal("").append(Text.literal(e.buyerName.ifEmpty { "?" }))
+                        .append(" → ").append(sellerTextOf(e))
+                } else {
+                    Text.literal("").append(sellerTextOf(e)).append(buyerTextOf(e))
+                },
                 // ⚠ 价格行的货币单位**不拼进文本** —— 由 renderTooltip 补画在行尾
                 //   （物品货币时是物品图标、RP 时是字形图标）；
                 //   末尾那个空格留着，renderTooltip 按 `getWidth(本行)` 定位单位。
@@ -302,6 +328,10 @@ class HistoryScreen(
         "RETURN" -> 0x55AAFF
         // 领取是免费发放，走绿色（与「可领 N」同色系）
         "CLAIM" -> 0x55FF55
+        // 打赏是钱款往来：与买卖同一档金色
+        "TIP", "TIP_SENT" -> 0xFFAA00
+        // 抽奖也是钱款往来：同金色
+        "GACHA" -> 0xFFAA00
         else -> 0xFFFFFF
     }
 
@@ -316,30 +346,39 @@ class HistoryScreen(
      * [ItemNameText.rarityColoredNameById] —— 历史数据里只有物种/物品 id，正好是这两个入口要的。
      * 拿不到颜色时（老记录没有主属性列、物品 id 解析不出）退回无色，由调用方的行色兜底。
      */
-    private fun speciesNameText(e: HistoryEntry): Text = if (e.category == "ITEM") {
-        // ① 客户端视角物品优先（Polymer 伪装物品的真实 id 客户端不认识，按 id 查名字会显示成一串 id）
-        // ② 稀有度用记录里存的那个（服务端产生记录时算好的，**含附魔提升那一档**）
-        // ③ 旧记录两者都没有 ⇒ 退回按 itemId 取默认栈的稀有度（改动前的老行为）
-        val rm = net.minecraft.client.MinecraftClient.getInstance().world?.registryManager
-        val name = e.displayNbt?.let { nbt -> rm?.let { ItemNameText.rarityColoredNameOfNbt(it, nbt) } }
-            ?: ItemNameText.rarityColoredNameById(e.species, e.itemRarity)
-            ?: Text.literal(e.species)
-        // **数量**：以前物品行只显示物品名，卖出去几个看不出来（2026-10-12 用户报）。
-        // ⚠ 加在本入口上 ⇒ **行内与悬停窗一处改、两处都有**（悬停窗 = 行的完整版）。
-        // ⚠ **必须平级 append** —— 直接 `name.append(" ×N")` 会让 ×N 继承物品的稀有度色（颜色铁律：
-        //   带色的文字绝不能当父节点）；这里 ×N 不设色，吃行色。
-        // ⚠ `itemCount <= 0` 一律不显示：旧记录没记这个字段是 -1，**显示 `×0` 会变成"卖了 0 个"**。
-        // ⚠ **不可堆叠的不显示**（2026-10-12 用户指出「钻石镐属于不可堆叠，肯定没有 ×N」）：
-        //   挂单数量不可能超过 `maxCount`，而不可堆叠物品的输入栈恒为 1 ⇒ 它的 `count` 恒为 1，
-        //   显示 `×1` 是纯噪音。⚠ **可堆叠物品的 `×1` 是真信息**（"只挂了 1 个" vs "挂了 64 个"），照显。
-        val stackable = net.minecraft.util.Identifier.tryParse(e.species)
-            ?.let { net.minecraft.registry.Registries.ITEM.get(it).maxCount > 1 } ?: false
-        if (e.itemCount > 0 && stackable) Text.literal("").append(name).append(" ×${e.itemCount}") else name
-    } else {
-        val name = TypeTextColors.speciesName(Text.translatable(e.species), e.primaryType.ifEmpty { null }, false)
-        // 领取的精灵可能一次领到多只：与物品的 ×N 同一写法（平级 append，别让 ×N 继承属性色）
-        if (e.type == "CLAIM" && e.itemCount > 1) Text.literal("").append(name).append(" ×${e.itemCount}")
-        else name
+    private fun speciesNameText(e: HistoryEntry): Text = when (e.category) {
+        // 照片打赏：中间段就是照片名（没有属性 / 稀有度色可上，白色，吃行色）
+        "PHOTO" -> if (e.species.isNotEmpty()) {
+            Text.literal(e.species)
+        } else {
+            Text.translatable("cobblemarket.chat.photo_link")
+        }
+        "ITEM" -> {
+            // ① 客户端视角物品优先（Polymer 伪装物品的真实 id 客户端不认识，按 id 查名字会显示成一串 id）
+            // ② 稀有度用记录里存的那个（服务端产生记录时算好的，**含附魔提升那一档**）
+            // ③ 旧记录两者都没有 ⇒ 退回按 itemId 取默认栈的稀有度（改动前的老行为）
+            val rm = net.minecraft.client.MinecraftClient.getInstance().world?.registryManager
+            val name = e.displayNbt?.let { nbt -> rm?.let { ItemNameText.rarityColoredNameOfNbt(it, nbt) } }
+                ?: ItemNameText.rarityColoredNameById(e.species, e.itemRarity)
+                ?: Text.literal(e.species)
+            // **数量**：以前物品行只显示物品名，卖出去几个看不出来（2026-10-12 用户报）。
+            // ⚠ 加在本入口上 ⇒ **行内与悬停窗一处改、两处都有**（悬停窗 = 行的完整版）。
+            // ⚠ **必须平级 append** —— 直接 `name.append(" ×N")` 会让 ×N 继承物品的稀有度色（颜色铁律：
+            //   带色的文字绝不能当父节点）；这里 ×N 不设色，吃行色。
+            // ⚠ `itemCount <= 0` 一律不显示：旧记录没记这个字段是 -1，**显示 `×0` 会变成"卖了 0 个"**。
+            // ⚠ **不可堆叠的不显示**（2026-10-12 用户指出「钻石镐属于不可堆叠，肯定没有 ×N」）：
+            //   挂单数量不可能超过 `maxCount`，而不可堆叠物品的输入栈恒为 1 ⇒ 它的 `count` 恒为 1，
+            //   显示 `×1` 是纯噪音。⚠ **可堆叠物品的 `×1` 是真信息**（"只挂了 1 个" vs "挂了 64 个"），照显。
+            val stackable = net.minecraft.util.Identifier.tryParse(e.species)
+                ?.let { net.minecraft.registry.Registries.ITEM.get(it).maxCount > 1 } ?: false
+            if (e.itemCount > 0 && stackable) Text.literal("").append(name).append(" ×${e.itemCount}") else name
+        }
+        else -> {
+            val name = TypeTextColors.speciesName(Text.translatable(e.species), e.primaryType.ifEmpty { null }, false)
+            // 领取的精灵可能一次领到多只：与物品的 ×N 同一写法（平级 append，别让 ×N 继承属性色）
+            if (e.type == "CLAIM" && e.itemCount > 1) Text.literal("").append(name).append(" ×${e.itemCount}")
+            else name
+        }
     }
 
     /**

@@ -47,6 +47,12 @@ const val MAX_CLAIM_HOURS: Int = 8760
 const val MAX_COOLDOWN_HOURS: Int = 8760
 
 /**
+ * **抽奖店每次抽奖的价格上限**（货币单位同 [CustomShop.currency]）。
+ * 与商城价格同一量级上限：10 亿，足够大又防手滑输入天文数字把余额判定搅乱。
+ */
+const val MAX_GACHA_PRICE: Long = 1_000_000_000L
+
+/**
  * **商店的经营模式**（2026-10-23 用户要求）：
  *
  * - [NORMAL]：普通购买店（用 [CustomShop.currency] 结账）
@@ -57,7 +63,19 @@ const val MAX_COOLDOWN_HOURS: Int = 8760
  */
 enum class CustomShopMode(val id: String) {
     NORMAL("normal"),
-    CLAIM("claim");
+    CLAIM("claim"),
+
+    /**
+     * **抽奖店**（2026-11-27 用户要求）：奖品来自店级配置的稀有度档位（[CustomShop.gachaTiers]），
+     * 玩家按 [CustomShop.gachaPrice] 付费抽取（单抽 / 十连）。奖池与抽取全部在服务端计算，
+     * 详见 `docs/custom_shop_gacha_plan.md`。
+     *
+     * ⚠ 冷却沿用普通购买店的两个字段：[CustomShop.cooldownHours] = 抽奖后的整店冷却、
+     *   [CustomShop.cooldownHours] = 抽奖后的整店冷却。
+     *   ⚠ **档位冷却已移除**（2026-11-29 用户拍板：与整店冷却定位重叠、玩家界面看不到）；
+     *   [CustomShop.itemCooldownHours] 在抽奖店里不再使用（普通购买店的商品各自冷却照旧）。
+     */
+    GACHA("gacha");
 
     companion object {
         /** 宽松解析（存档 / 网络）：认不出就按普通购买店，不崩 */
@@ -121,7 +139,34 @@ class CustomShop internal constructor(
      */
     var purpleCardShopDiscount: Double = -1.0,
     /** 本店的**黑卡购买折扣覆盖**（语义同上；黑卡优先于紫卡） */
-    var blackCardShopDiscount: Double = -1.0
+    var blackCardShopDiscount: Double = -1.0,
+    /**
+     * **抽奖店：每次抽奖的价格**（货币 = [currency]；十连 = 价格 × 10，卡片折扣作用于总价）。
+     * 0 = 免费（活动抽奖）。只对 [CustomShopMode.GACHA] 有意义，其余模式保存时强制 0。
+     *
+     * ⚠ 末尾追加 + 默认值（存档铁律：只增不改）—— 旧档读不到就是 0。
+     */
+    var gachaPrice: Long = 0L,
+    /**
+     * **抽奖店的稀有度档位**（新 NBT 键 `gachaTiers`；旧档读不到 = 空）。
+     * 结构与校验见 [GachaTier]（`GachaShopModels.kt`）。
+     */
+    var gachaTiers: List<GachaTier> = emptyList(),
+    /** **抽奖店的商店级禁止名单**（新 NBT 键 `gachaBans`；所有精灵档共用，只对精灵生效） */
+    var gachaBans: List<GachaBan> = emptyList(),
+    /**
+     * **抽奖店的物品禁止名单**（新 NBT 键 `gachaItemBans`；itemId 列表，所有物品档共用）——
+     * 抽取时命中的物品直接不参与（标签 / 档位都不用改）。2026-11-28 用户要求与精灵禁止名单
+     * 对称（界面照 RP 商城分精灵 / 物品两个 tab）。末尾追加 + 默认空 ⇒ 旧档读不到 = 不禁止。
+     */
+    var gachaItemBans: List<String> = emptyList(),
+    /**
+     * **抽奖店：是否提供十连抽**（新 NBT 键 `allowTenPull`；默认 **false = 不提供**，
+     * 2026-11-29 用户拍板「默认应该是关闭」—— 想要的服务器在详情页打开）。
+     * 关闭时：服务端拒绝 tenPull（最终判据）、客户端只显示「抽一次」按钮。
+     * 只对 [CustomShopMode.GACHA] 有意义。
+     */
+    var allowTenPull: Boolean = false
 ) : ShopStore {
 
     /** 种类 → (格子序号 → 商品)。空格子不存（省存档空间），序号本身即位置 */
@@ -248,7 +293,9 @@ enum class CustomShopError {
     /** 领取周期不合法（1 ~ 8760 小时） */
     INVALID_PERIOD,
     /** 购买冷却不合法（0 ~ 8760 小时；0 = 不开 / 跟随商店） */
-    INVALID_COOLDOWN
+    INVALID_COOLDOWN,
+    /** 抽奖价格不合法（0 ~ 10 亿；0 = 免费） */
+    INVALID_PRICE
 }
 
 /**
@@ -292,20 +339,33 @@ class CustomShopState private constructor() : PersistentState() {
         mode: CustomShopMode = CustomShopMode.NORMAL,
         claimHours: Int = DEFAULT_CLAIM_HOURS,
         cooldownHours: Int = 0,
-        itemCooldownHours: Int = 0
+        itemCooldownHours: Int = 0,
+        gachaPrice: Long = 0L,
+        allowTenPull: Boolean = false
     ): CustomShopError? {
         val id = normalizeId(rawId)
         if (!SHOP_ID_PATTERN.matches(id) || id == MAIN_SHOP_ID) return CustomShopError.INVALID_ID
         if (shops.containsKey(id)) return CustomShopError.EXISTS
         if (shops.size >= MAX_SHOPS) return CustomShopError.TOO_MANY
-        if (claimHours !in 1..MAX_CLAIM_HOURS) return CustomShopError.INVALID_PERIOD
+        // 0 = **每个玩家只能领取一次**（新手礼包 / 一次性福利，2026-11-29 用户拍板）
+        if (claimHours !in 0..MAX_CLAIM_HOURS) return CustomShopError.INVALID_PERIOD
         if (cooldownHours !in 0..MAX_COOLDOWN_HOURS) return CustomShopError.INVALID_COOLDOWN
         if (itemCooldownHours !in 0..MAX_COOLDOWN_HOURS) return CustomShopError.INVALID_COOLDOWN
+        if (gachaPrice !in 0L..MAX_GACHA_PRICE) return CustomShopError.INVALID_PRICE
         val name = normalizeName(rawName, id) ?: return CustomShopError.INVALID_NAME
+        // 冷却：整店冷却对普通购买店与抽奖店都适用（领取店有自己的领取周期，恒 0）；
+        // 商品各自冷却只有普通购买店用（抽奖店不再有档位冷却，2026-11-29 移除）
+        val usesCooldown = mode != CustomShopMode.CLAIM
         shops[id] = CustomShop(
-            this, id, name, type = type, currency = currency, mode = mode, claimHours = claimHours,
-            cooldownHours = if (mode == CustomShopMode.NORMAL) cooldownHours else 0,
-            itemCooldownHours = if (mode == CustomShopMode.NORMAL) itemCooldownHours else 0
+            this, id, name,
+            // 抽奖店没有商店级类型：精灵 / 物品 / 两者由**各档位**单独决定（2026-11-29 用户报的冲突）
+            // ⇒ 统一落 BOTH，防止界面/伪包传入误导性值
+            type = if (mode == CustomShopMode.GACHA) CustomShopType.BOTH else type,
+            currency = currency, mode = mode, claimHours = claimHours,
+            cooldownHours = if (usesCooldown) cooldownHours else 0,
+            itemCooldownHours = if (mode == CustomShopMode.NORMAL) itemCooldownHours else 0,
+            gachaPrice = if (mode == CustomShopMode.GACHA) gachaPrice else 0L,
+            allowTenPull = allowTenPull
         )
         markDirty()
         return null
@@ -316,10 +376,12 @@ class CustomShopState private constructor() : PersistentState() {
      *
      * ⚠ 周期只影响"下一次刷新何时到"（滚动冷却），**不改变任何价格 / 库存语义** ⇒ 随时可改。
      * 普通购买店也能改，但界面不会用到。
+     * **0 = 每个玩家只能领取一次**（新手礼包，2026-11-29 用户拍板）：已领过的玩家永久不能再领；
+     * 从周期店改成 0 时，之前领过的玩家也算"已领过"。
      */
     fun setClaimHours(id: String, hours: Int): CustomShopError? {
         val shop = shops[normalizeId(id)] ?: return CustomShopError.NOT_FOUND
-        if (hours !in 1..MAX_CLAIM_HOURS) return CustomShopError.INVALID_PERIOD
+        if (hours !in 0..MAX_CLAIM_HOURS) return CustomShopError.INVALID_PERIOD
         shop.claimHours = hours
         markDirty()
         return null
@@ -334,7 +396,8 @@ class CustomShopState private constructor() : PersistentState() {
     fun setCooldownHours(id: String, hours: Int): CustomShopError? {
         val shop = shops[normalizeId(id)] ?: return CustomShopError.NOT_FOUND
         if (hours !in 0..MAX_COOLDOWN_HOURS) return CustomShopError.INVALID_COOLDOWN
-        shop.cooldownHours = if (shop.mode == CustomShopMode.NORMAL) hours else 0
+        // 普通购买店与抽奖店都适用；领取店有自己的领取周期，传非 0 也只会被忽略
+        shop.cooldownHours = if (shop.mode != CustomShopMode.CLAIM) hours else 0
         markDirty()
         return null
     }
@@ -348,6 +411,7 @@ class CustomShopState private constructor() : PersistentState() {
     fun setItemCooldownHours(id: String, hours: Int): CustomShopError? {
         val shop = shops[normalizeId(id)] ?: return CustomShopError.NOT_FOUND
         if (hours !in 0..MAX_COOLDOWN_HOURS) return CustomShopError.INVALID_COOLDOWN
+        // 只有普通购买店用得到（抽奖店的档位冷却已移除，2026-11-29；存进来的值不再生效）
         shop.itemCooldownHours = if (shop.mode == CustomShopMode.NORMAL) hours else 0
         markDirty()
         return null
@@ -403,8 +467,39 @@ class CustomShopState private constructor() : PersistentState() {
      * ⚠ **不删除另一类商品**：切到单类型后它们只是**隐藏**（服务端也不会再卖 / 上架），
      *   切回 [CustomShopType.BOTH] 会原样出现 —— 切类型不该顺手毁掉服主配好的货。
      */
+    /**
+     * 设置抽奖店的**每次抽奖价格**（0 = 免费）。
+     *
+     * ⚠ 只对抽奖店开放（普通店 / 领取店没有这个字段，传进来按「类型错误」拒绝）；
+     *   创建窗只在建店时设一次，之后靠管理端详情页的「抽奖价格」改（2026-11-29 用户报「没有地方设」）。
+     */
+    fun setGachaPrice(id: String, price: Long): CustomShopError? {
+        val shop = shops[normalizeId(id)] ?: return CustomShopError.NOT_FOUND
+        if (shop.mode != CustomShopMode.GACHA) return CustomShopError.INVALID_TYPE
+        if (price !in 0L..MAX_GACHA_PRICE) return CustomShopError.INVALID_PRICE
+        shop.gachaPrice = price
+        markDirty()
+        return null
+    }
+
+    /**
+     * 设置抽奖店**是否提供十连抽**（2026-11-29；只对抽奖店开放）。
+     *
+     * ⚠ 这是**服务端最终判据**的唯一入口：关掉后 [GachaService.roll] 拒绝 tenPull，
+     *   客户端只显示「抽一次」按钮。随时可改（只影响下次抽取的可用性）。
+     */
+    fun setAllowTenPull(id: String, allow: Boolean): CustomShopError? {
+        val shop = shops[normalizeId(id)] ?: return CustomShopError.NOT_FOUND
+        if (shop.mode != CustomShopMode.GACHA) return CustomShopError.INVALID_TYPE
+        shop.allowTenPull = allow
+        markDirty()
+        return null
+    }
+
     fun setType(id: String, type: CustomShopType): CustomShopError? {
         val shop = shops[normalizeId(id)] ?: return CustomShopError.NOT_FOUND
+        // 抽奖店没有商店级类型（内容类型由各档位决定，2026-11-29）——服务端最终判据，拒绝伪包
+        if (shop.mode == CustomShopMode.GACHA) return CustomShopError.INVALID_TYPE
         shop.type = type
         // 即使值没变也置脏：调用方随后会 requestSave，不写盘会让 mtime 验证误报「保存失败」
         markDirty()
@@ -513,6 +608,24 @@ class CustomShopState private constructor() : PersistentState() {
             }
             if (shop.blackCardShopDiscount >= 0.0) {
                 c.putDouble("blackCardShopDiscount", shop.blackCardShopDiscount)
+            }
+            // 抽奖店：每次抽奖价格（0 = 免费 / 非抽奖店，不写省空间；旧档缺字段落 0）
+            if (shop.gachaPrice > 0L) c.putLong("gachaPrice", shop.gachaPrice)
+            // 抽奖店：是否允许十连（false 是默认值，不写省空间；缺键 = 不提供）
+            if (shop.allowTenPull) c.putBoolean("allowTenPull", true)
+            // 抽奖店：稀有度档位 / 商店级禁止名单（新键；空列表不写省空间，旧档缺键 = 空）
+            if (shop.gachaTiers.isNotEmpty()) {
+                val tiers = NbtList()
+                shop.gachaTiers.forEach { tiers.add(writeGachaTier(it)) }
+                c.put("gachaTiers", tiers)
+            }
+            if (shop.gachaBans.isNotEmpty()) {
+                val bans = NbtList()
+                shop.gachaBans.forEach { bans.add(writeGachaBan(it)) }
+                c.put("gachaBans", bans)
+            }
+            if (shop.gachaItemBans.isNotEmpty()) {
+                putStringList(c, "gachaItemBans", shop.gachaItemBans)
             }
             if (shop.npcUuids.isNotEmpty()) {
                 putStringList(c, "npcUuids", shop.npcUuids.map { it.toString() })
@@ -623,7 +736,8 @@ class CustomShopState private constructor() : PersistentState() {
             // 缺字段 / 认不出的值都落 NORMAL（读取容错）；周期夹到合法范围
             mode = CustomShopMode.fromId(if (c.contains("mode")) c.getString("mode") else null),
             claimHours = if (c.contains("claimHours")) {
-                c.getInt("claimHours").coerceIn(1, MAX_CLAIM_HOURS)
+                // 0 = 只领一次（新手礼包）—— 合法值，别钳成 1 小时
+                c.getInt("claimHours").coerceIn(0, MAX_CLAIM_HOURS)
             } else DEFAULT_CLAIM_HOURS,
             // 缺字段 / 坏值都落 0（不开）—— 存档铁律：读取容错，不抛异常
             cooldownHours = if (c.contains("cooldownHours")) {
@@ -639,8 +753,49 @@ class CustomShopState private constructor() : PersistentState() {
             } else -1.0,
             blackCardShopDiscount = if (c.contains("blackCardShopDiscount")) {
                 c.getDouble("blackCardShopDiscount").coerceIn(-1.0, 1.0)
-            } else -1.0
+            } else -1.0,
+            // 抽奖店每次抽奖价格：旧档没有 = 0（免费 / 非抽奖店）；坏值夹回合法区间
+            gachaPrice = if (c.contains("gachaPrice")) {
+                c.getLong("gachaPrice").coerceIn(0L, MAX_GACHA_PRICE)
+            } else 0L,
+            // 抽奖店是否允许十连：缺键 = false（默认不提供；本版本未发布过，不存在需要兼容的旧店）
+            allowTenPull = if (c.contains("allowTenPull")) c.getBoolean("allowTenPull") else false
         )
+        // 抽奖档位 / 商店级禁止名单（新键；旧档没有 = 空）；逐条容错，坏条目跳过并 warn
+        if (c.contains("gachaTiers")) {
+            val out = ArrayList<GachaTier>()
+            c.getList("gachaTiers", NbtList.COMPOUND_TYPE.toInt()).forEach { element ->
+                try {
+                    readGachaTier(element as NbtCompound)?.let { out.add(it) }
+                } catch (e: Exception) {
+                    CobbleMarket.LOGGER.warn(
+                        "Skipping corrupted gacha tier in custom shop {}: {}", rawId, e.message
+                    )
+                }
+            }
+            shop.gachaTiers = out.take(MAX_GACHA_TIERS)
+        }
+        if (c.contains("gachaBans")) {
+            val out = ArrayList<GachaBan>()
+            c.getList("gachaBans", NbtList.COMPOUND_TYPE.toInt()).forEach { element ->
+                try {
+                    readGachaBan(element as NbtCompound)?.let { out.add(it) }
+                } catch (e: Exception) {
+                    CobbleMarket.LOGGER.warn(
+                        "Skipping corrupted gacha ban in custom shop {}: {}", rawId, e.message
+                    )
+                }
+            }
+            shop.gachaBans = out.take(MAX_GACHA_BANS)
+        }
+        // 物品禁止名单（新键；旧档没有 = 空）
+        if (c.contains("gachaItemBans")) {
+            shop.gachaItemBans = readStringList(c, "gachaItemBans")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(MAX_GACHA_ITEM_BANS)
+        }
         // NPC 绑定：单个 UUID 坏了解析就跳过，不影响商店本体
         readStringList(c, "npcUuids").forEach { raw ->
             try {

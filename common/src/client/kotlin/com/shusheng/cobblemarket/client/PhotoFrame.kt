@@ -106,6 +106,33 @@ object PhotoFrame {
         context.drawTextWithShadow(font, text, textX, textY, 0xFFFFFF)
     }
 
+    /**
+     * 在相框照片区域的**左上角**叠加**署名**（2026-11-25）：**只显示名字，不带头颅**。
+     *
+     * - 名字白字 + 阴影、与右下角的坐标**同字号同风格**（用户要求「无需太大」）
+     * - ⚠ 2026-11-26 用户决定**去掉玩家头颅**：皮肤要异步加载（首次几秒是默认皮肤），
+     *   而玩家只是短暂悬停，等不到加载完 —— 名字本身已经足够认出作者
+     *
+     * 确认界面预览、相册详情、聊天悬停共用这一处。
+     */
+    fun drawSignature(
+        context: DrawContext,
+        left: Float,
+        top: Float,
+        width: Float,
+        name: String,
+    ) {
+        val scale = width / FRAME_W
+        val innerLeft = left + INNER_X * scale
+        val innerTop = top + INNER_Y * scale
+        val font = MinecraftClient.getInstance().textRenderer
+        context.drawTextWithShadow(
+            font, Text.literal(name),
+            (innerLeft + LOCATION_MARGIN).toInt(), (innerTop + LOCATION_MARGIN).toInt(),
+            0xFFFFFF
+        )
+    }
+
     /** 坐标框距照片区域边缘的距离 */
     private const val LOCATION_MARGIN = 6
 }

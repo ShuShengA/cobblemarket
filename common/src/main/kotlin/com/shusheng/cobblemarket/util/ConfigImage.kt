@@ -155,6 +155,38 @@ object ConfigImage {
     private fun versionOf(name: String, mtime: Long): String = "$name@$mtime"
 
     /**
+     * 校验并**写入**子目录下的纯文件名图片（玩家上传的传送点图标等，2026-11-27）。
+     *
+     * 校验与 [load] 同一口径（纯文件名 / PNG 魔数 / 大小上限 / 像素上限），返回 false =
+     * 名字非法或内容不合法或写盘失败。写成功后清掉该文件的读取缓存，下一次 [load] 立即拿到新内容。
+     */
+    fun save(dir: String, fileName: String, bytes: ByteArray): Boolean {
+        ensureDir(dir)
+        val name = File(fileName).name
+        if (name != fileName || name.isBlank() || name.startsWith(".")) return false
+        if (bytes.size < PNG_MAGIC.size || bytes.size > MAX_BYTES) return false
+        if (!bytes.copyOfRange(0, PNG_MAGIC.size).contentEquals(PNG_MAGIC)) return false
+        val size = pngSize(bytes) ?: return false
+        if (size.first <= 0 || size.second <= 0 ||
+            size.first > MAX_SIDE || size.second > MAX_SIDE
+        ) {
+            return false
+        }
+        val file = dirOf(dir).resolve(name)
+        val ok = runCatching { file.writeBytes(bytes) }.isSuccess
+        if (ok) cache.remove("$dir/$name")
+        return ok
+    }
+
+    /** 删除子目录下的纯文件名图片（被拒绝的申请图标等）；文件名规则同 [load] / [save] */
+    fun delete(dir: String, fileName: String): Boolean {
+        val name = File(fileName).name
+        if (name != fileName || name.isBlank() || name.startsWith(".")) return false
+        cache.remove("$dir/$name")
+        return runCatching { dirOf(dir).resolve(name).delete() }.getOrDefault(false)
+    }
+
+    /**
      * 从 PNG 字节里量出宽高：`8 字节签名 + 4 字节块长度 + "IHDR" + 宽 4 + 高 4`，
      * 所以宽在偏移 16、高在偏移 20（大端）。
      * **不整图解码** —— 服务端只为量个尺寸，没必要解压整张图。

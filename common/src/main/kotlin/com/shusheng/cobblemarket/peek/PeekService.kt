@@ -6,6 +6,7 @@ import com.shusheng.cobblemarket.permission.MarketPermissions
 import com.shusheng.cobblemarket.platform.sendPacketToPlayer
 import net.minecraft.entity.Entity
 import net.minecraft.entity.effect.StatusEffectInstance
+import net.minecraft.entity.effect.StatusEffects
 import net.minecraft.network.packet.s2c.play.EntityPositionS2CPacket
 import net.minecraft.network.packet.s2c.play.GameStateChangeS2CPacket
 import net.minecraft.network.packet.s2c.play.PlayerListS2CPacket
@@ -15,11 +16,15 @@ import net.minecraft.registry.RegistryKeys
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.network.ServerPlayerEntity
 import net.minecraft.server.world.ServerWorld
+import net.minecraft.text.ClickEvent
+import net.minecraft.text.HoverEvent
 import net.minecraft.text.Text
 import net.minecraft.util.Formatting
 import net.minecraft.util.Identifier
+import net.minecraft.util.math.ChunkPos
 import net.minecraft.world.GameMode
 import java.util.UUID
+import kotlin.math.abs
 
 /**
  * 玩家总览的「监视」（Peek）服务端内核（2026-11-09，方案 `docs/peek_feature_plan.md`）。
@@ -96,6 +101,20 @@ object PeekService {
     private const val LEASH_NOTICE_INTERVAL_MS = 5_000L
 
     /**
+     * 监视夜视（1.4.0）：**短时长 + 每秒续**。刷新一停，夜视会自动过期，绝不残留
+     * （正常停止路径还会立即移除一次）。
+     *
+     * ⚠ **必须 > 200 tick（10 秒）**：原版夜视的剩余时间 ≤ 200 tick 时会进入
+     * 「忽明忽暗」的衰减闪烁（`GameRenderer.getNightVisionStrength`）—— 6 秒的版本
+     * 从施加起就一直闪（2026-11-21 用户实测）。12 秒（240 tick）每秒续一次，
+     * 最短也剩 220 tick，始终在满亮度区间。
+     */
+    private const val NIGHT_VISION_DURATION_TICKS = 240
+
+    /** 夜视续期间隔（每秒一次） */
+    private const val NIGHT_VISION_REFRESH_TICKS = 20
+
+    /**
      * 停止时：**传回原位之后**等多少 tick 再切回原模式。
      *
      * ⚠ 原版实体位置包 `EntityPositionS2CPacket` 在客户端会做 **3 tick 插值**
@@ -152,6 +171,39 @@ object PeekService {
     private val lastLeashNoticeAt = mutableMapOf<UUID, Long>()
 
     /**
+     * 监视者 UUID → **上次给客户端补发自身位置时所在的区块**（`ChunkPos.toLong()`）。
+     * 只在附身（相机实体 ≠ 自己）时使用，每跨一个区块补发一次（原因见 [syncPossessedClientPosition]）。
+     */
+    private val lastPossessSyncChunk = mutableMapOf<UUID, Long>()
+
+    /**
+     * 监视者 UUID → **「重发客户端相机绑定」的截止 tick**。
+     * 目标远距离跳变时，服务端实体追踪会把它「移除 → 重新追踪」，客户端那份相机引用还指着
+     * **旧实体对象**（冻结在旧坐标、旧区块已被卸载）⇒ 视角只剩天空；重新追踪后要重发
+     * `SetCameraEntity` 让客户端绑到新实体上（见 [syncPossessedClientPosition]）。
+     */
+    private val cameraResendUntil = mutableMapOf<UUID, Int>()
+
+    /**
+     * 附身中被**外部传送**（`/tp`、其他模组）的监视者：到点后把客户端位置强制同步回身体。
+     *
+     * ⚠ **值 = 到期 tick，不是"下一 tick 立刻"**：`/tp` 在服务端是**世界 tick 之后**才处理的
+     * （网络 tick 在实体 tick 后面），同一 tick 的 END_SERVER_TICK 里身体还停在传送落点 ——
+     * 这时同步会把客户端又按到落点上，等于没修（2026-11-26 用户实测：要等目标移动一下才出名字）。
+     * 延后 1 tick，原版跟随已经把身体拽回相机处，同步的才是正确位置。
+     */
+    private val pendingPossessResyncAt = mutableMapOf<UUID, Int>()
+
+    /** 相机绑定重发的窗口长度（tick）：等客户端完成「移除 → 重新追踪」通常 1~2 tick，留足余量 */
+    private const val CAMERA_RESEND_TICKS = 20
+
+    /**
+     * **开启了监视夜视的监视者**（1.4.0，内存态：不进存档、重启默认关）。
+     * 只对「仍在监视会话中」的 UUID 施加效果，会话结束时一并移除。
+     */
+    private val nightVisionPeekers = mutableSetOf<UUID>()
+
+    /**
      * 服务端启动 / 换世界时清空内存待办（进程级静态状态不得跨世界 —— 与 [com.shusheng.cobblemarket.util.PersistHelper.reset] 同理）。
      * 磁盘上的 [PeekState] 不受影响，仍由登录 sanity check 处理。
      */
@@ -161,6 +213,9 @@ object PeekService {
         pendingRestores.clear()
         blockedCleanup.clear()
         lastLeashNoticeAt.clear()
+        lastPossessSyncChunk.clear()
+        cameraResendUntil.clear()
+        pendingPossessResyncAt.clear()
     }
 
     // ── 只读查询 ──
@@ -211,6 +266,12 @@ object PeekService {
         }
         if (player.uuid == target.uuid) {
             notify(player, "cobblemarket.peek.self", Formatting.RED)
+            return false
+        }
+        // 服主之间平级：**非服主 staff 不能监视服主**（2026-11-21 用户拍板）——
+        // 服主是最高权限者，不该成为被下级观察的目标。服主之间互相监视仍然允许。
+        if (MarketPermissions.isServerOwner(target) && !MarketPermissions.isServerOwner(player)) {
+            notify(player, "cobblemarket.peek.target_is_owner", Formatting.RED)
             return false
         }
         if (!target.isAlive || target.isRemoved) {
@@ -398,6 +459,10 @@ object PeekService {
     ): Boolean {
         val state = PeekState.get(server)
         val saved = state.get(peekerUuid) ?: return false
+        // 停止监视 ⇒ 立即关掉监视夜视（施加前已确认玩家本来没有夜视，移除不会误删药水）。
+        // 异常路径（掉线 / 崩溃）不经过这里，由「短时长 + 每秒续」在 ≤6 秒内自然过期兜底。
+        nightVisionPeekers.remove(peekerUuid)
+        server.playerManager.getPlayer(peekerUuid)?.let { clearNightVision(it) }
         // 已经在「传回原位、等插值结束」阶段：重复调用直接忽略（命令连点 / tick 二次触发）
         if (pendingFinalizes.containsKey(peekerUuid)) return true
         pendingRestores.remove(peekerUuid)
@@ -595,6 +660,9 @@ object PeekService {
         }
         blockedCleanup.remove(peekerUuid)
         lastLeashNoticeAt.remove(peekerUuid)
+        lastPossessSyncChunk.remove(peekerUuid)
+        cameraResendUntil.remove(peekerUuid)
+        pendingPossessResyncAt.remove(peekerUuid)
 
         if (notifyPeeker) {
             val key = reason.messageKey
@@ -789,6 +857,139 @@ object PeekService {
         )
     }
 
+    // ── 监视夜视（1.4.0）──
+
+    /**
+     * 监视 HUD 上的夜视开关（C2S 回调）。**只对正在监视的玩家生效** ——
+     * 不在会话里就直接忽略（客户端 HUD 本来也只在监视时显示这个按钮）。
+     */
+    fun setNightVision(server: MinecraftServer, player: ServerPlayerEntity, enabled: Boolean) {
+        if (PeekState.get(server).get(player.uuid) == null) return
+        if (enabled) {
+            nightVisionPeekers.add(player.uuid)
+            applyNightVision(player)
+        } else {
+            nightVisionPeekers.remove(player.uuid)
+            clearNightVision(player)
+        }
+    }
+
+    /**
+     * 施加 / **续期**夜视。
+     *
+     * - 玩家自己喝的夜视（时长明显长于我们给的 12 秒）⇒ 不动
+     * - 没有夜视、或剩余时长 ≤ 12 秒（= 我们施加的那份）⇒ 重新给满 12 秒
+     *
+     * ⚠ **必须在这里续期**：早先的写法「已有夜视就 return」等于从不刷新，12 秒到期后
+     *   重新施加 ⇒ 最后 2 秒进入原版的「忽明忽暗」（剩余 ≤ 200 tick 的衰减闪烁），
+     *   表现为一直闪（2026-11-21 用户实测）。
+     */
+    private fun applyNightVision(player: ServerPlayerEntity) {
+        val current = player.getStatusEffect(StatusEffects.NIGHT_VISION)
+        if (current != null && current.duration > NIGHT_VISION_DURATION_TICKS) return
+        player.addStatusEffect(
+            StatusEffectInstance(
+                StatusEffects.NIGHT_VISION,
+                NIGHT_VISION_DURATION_TICKS,
+                0,
+                false, // ambient
+                false, // showParticles
+                false, // showIcon
+            )
+        )
+    }
+
+    /** 只清**我们自己施加的**短效果；玩家自己的长夜视（> 12 秒）不动 */
+    private fun clearNightVision(player: ServerPlayerEntity) {
+        val current = player.getStatusEffect(StatusEffects.NIGHT_VISION) ?: return
+        if (current.duration > NIGHT_VISION_DURATION_TICKS) return
+        player.removeStatusEffect(StatusEffects.NIGHT_VISION)
+    }
+
+    // ── HUD「附身」按钮（1.4.0）──
+
+    /**
+     * **附身到正在监视的会话目标**（`/spectate` 同款服务端路径）。
+     *
+     * ⚠ 必须调服务端 `ServerPlayerEntity.setCameraEntity`，不能只在客户端 `setCameraEntity`：
+     *   服务端这个方法会同步客户端相机、把身体带到目标位置，并且**原版「按潜行键退出附身」
+     *   依赖服务端相机状态** —— 纯客户端设置会导致 Shift 退不掉（2026-11-21 用户实测）。
+     * ⚠ 只认**会话目标**，绝不"附身最近的实体"（监视中仍可用原版功能附身周围任何生物）。
+     */
+    fun possessTarget(server: MinecraftServer, player: ServerPlayerEntity) {
+        val saved = PeekState.get(server).get(player.uuid) ?: return
+        if (!player.isSpectator) return
+        val target = server.playerManager.getPlayer(saved.targetUuid) ?: return
+        if (target.isSpectator || target.uuid == player.uuid) return
+        if (player.serverWorld.registryKey != target.serverWorld.registryKey) return
+        // 已附身目标 ⇒ 点击无反应
+        if (player.cameraEntity?.uuid == target.uuid) return
+        player.setCameraEntity(target)
+        // 原版 setCameraEntity 内部已经把身体传送到目标并同步过客户端位置 —— 先记下当前区块，
+        // 下一个 tick 不必再补发一次（见 syncPossessedClientPosition）
+        lastPossessSyncChunk[player.uuid] = player.chunkPos.toLong()
+    }
+
+    // ── HUD「广播」按钮（1.4.0）──
+
+    /**
+     * **邀请其他在线 staff 一起监视当前目标**（HUD 广播按钮）。
+     *
+     * 只发给**有「玩家总览」节点的在线玩家**（服主恒真），排除广播者本人；
+     * 消息里的 [进入] 是 `RUN_COMMAND`：`/market peek <目标名>` —— 点击即开始监视，
+     * 权限仍由服务端命令判定（不是客户端特权）。
+     */
+    fun broadcastInvite(server: MinecraftServer, player: ServerPlayerEntity) {
+        val saved = PeekState.get(server).get(player.uuid) ?: return
+        val target = server.playerManager.getPlayer(saved.targetUuid) ?: return
+        val message = inviteMessage(player, target)
+        var invited = 0
+        server.playerManager.playerList.forEach { receiver ->
+            if (receiver.uuid == player.uuid) return@forEach
+            // ⚠ **绝不能发给正在被监视的目标**：即使对方也是 staff —— 告诉他"有人在邀请大家监视你"
+            //   等于暴露监视状态，可疑者会立即停止行为 / 销毁证据（2026-11-21 用户指出）。
+            if (receiver.uuid == saved.targetUuid) return@forEach
+            if (!MarketPermissions.has(receiver, MarketPermissions.OVERVIEW)) return@forEach
+            receiver.sendMessage(message, false)
+            invited++
+        }
+        // 广播者自己**不收邀请**，而是收一条私人确认（不带 [监察] 前缀；成功绿字，见文案约定）
+        if (invited > 0) {
+            notify(player, "cobblemarket.peek.invite_sent", Formatting.GREEN, invited)
+        } else {
+            notify(player, "cobblemarket.peek.invite_no_one", Formatting.YELLOW)
+        }
+    }
+
+    /**
+     * `[监察] 广播者 邀请你进入监察者模式 [进入]`。
+     * 名字单独成段带色（陪衬文字不设色，见项目文案约定）；空格用字面量拼接。
+     */
+    private fun inviteMessage(inviter: ServerPlayerEntity, target: ServerPlayerEntity): Text {
+        val targetName = target.gameProfile.name
+        val join = Text.translatable("cobblemarket.peek.invite_join")
+            .styled { style ->
+                style.withColor(Formatting.GREEN)
+                    .withClickEvent(
+                        ClickEvent(ClickEvent.Action.RUN_COMMAND, "/market peek $targetName")
+                    )
+                    .withHoverEvent(
+                        HoverEvent(
+                            HoverEvent.Action.SHOW_TEXT,
+                            Text.translatable("cobblemarket.peek.invite_join_hover", targetName)
+                        )
+                    )
+            }
+        return Text.empty()
+            .append(Text.translatable("cobblemarket.peek.invite_prefix").formatted(Formatting.GOLD))
+            .append(" ")
+            .append(Text.literal(inviter.gameProfile.name).formatted(Formatting.AQUA))
+            .append(" ")
+            .append(Text.translatable("cobblemarket.peek.invite_body"))
+            .append(" ")
+            .append(join)
+    }
+
     // ── 每 tick 校验 ──
 
     /**
@@ -825,7 +1026,13 @@ object PeekService {
         state.all().forEach { (peekerUuid, saved) ->
             val peeker = server.playerManager.getPlayer(peekerUuid)
             if (peeker == null) {
-                // 监视者离线：**保留状态**等下次登录还原（方案 §2.2），tick 不处理
+                // 监视者离线：**保留状态**等下次登录还原（方案 §2.2），tick 不处理。
+                // 但夜视开关是**易失状态**（客户端重登后 HUD 默认关）⇒ 这里一并重置，
+                // 免得重登恢复会话后服务端还开着夜视、而按钮显示"关"。
+                nightVisionPeekers.remove(peekerUuid)
+                lastPossessSyncChunk.remove(peekerUuid)
+                cameraResendUntil.remove(peekerUuid)
+                pendingPossessResyncAt.remove(peekerUuid)
                 return@forEach
             }
             if (peekerUuid in pendingFinalizes) {
@@ -882,8 +1089,30 @@ object PeekService {
             }
             // 同维度：不自动拖拽（Peek 是自由观察）；但用 64 格软牵引防止把监视当成全图旁观飞行
             leashIfTooFar(peeker, target)
+            // 附身时把「服务端身体位置」补发给客户端 —— 原版跟随只动服务端，见 [syncPossessedClientPosition]
+            syncPossessedClientPosition(peeker, now)
         }
         toStop.forEach { (uuid, reason) -> stopInternal(server, uuid, reason, notifyPeeker = true) }
+
+        // ④ 监视夜视：每秒续一次短时长（退出任何路径后最多 6 秒自然过期）。
+        //    只碰「开了夜视的监视者」，通常 0～几人，开销可忽略。
+        if (nightVisionPeekers.isNotEmpty() && now % NIGHT_VISION_REFRESH_TICKS == 0) {
+            nightVisionPeekers.toList().forEach { uuid ->
+                val peeker = server.playerManager.getPlayer(uuid)
+                if (peeker == null) {
+                    // 离线：重置开关（效果本身 12 秒内自然过期）
+                    nightVisionPeekers.remove(uuid)
+                    return@forEach
+                }
+                if (state.get(uuid) == null || !peeker.isSpectator) {
+                    // 会话已结束 / 已不是旁观者：停止续期并清掉（兜底，正常路径 stopInternal 已处理）
+                    nightVisionPeekers.remove(uuid)
+                    clearNightVision(peeker)
+                    return@forEach
+                }
+                applyNightVision(peeker)
+            }
+        }
     }
 
     /**
@@ -909,20 +1138,175 @@ object PeekService {
             peeker.teleport(target.serverWorld, target.x, target.y, target.z, peeker.yaw, peeker.pitch)
             // 监视期间一直压着传送门（见 blockPortals）
             blockPortals(peeker)
-            val now = System.currentTimeMillis()
-            if (now - (lastLeashNoticeAt[peeker.uuid] ?: 0L) >= LEASH_NOTICE_INTERVAL_MS) {
-                lastLeashNoticeAt[peeker.uuid] = now
-                peeker.sendMessage(
-                    Text.translatable("cobblemarket.peek.leash", MAX_DISTANCE.toInt())
-                        .formatted(Formatting.YELLOW),
-                    true
-                )
-            }
+            sendLeashNotice(peeker)
         } catch (e: Exception) {
             CobbleMarket.LOGGER.warn(
                 "Peek: failed to leash {} back to {}: {}",
                 peeker.gameProfile.name, target.gameProfile.name, e.message
             )
+        }
+    }
+
+    /**
+     * 软牵引的黄字提示（行动栏，同一人 [LEASH_NOTICE_INTERVAL_MS] 节流）——
+     * 软牵引本体和「附身中被 `/tp`」共用同一条文案（见 [onPeekerTeleport]）。
+     */
+    private fun sendLeashNotice(peeker: ServerPlayerEntity) {
+        val now = System.currentTimeMillis()
+        if (now - (lastLeashNoticeAt[peeker.uuid] ?: 0L) < LEASH_NOTICE_INTERVAL_MS) return
+        lastLeashNoticeAt[peeker.uuid] = now
+        peeker.sendMessage(
+            Text.translatable("cobblemarket.peek.leash", MAX_DISTANCE.toInt())
+                .formatted(Formatting.YELLOW),
+            true
+        )
+    }
+
+    /**
+     * 附身中的监视者**自己被传送**（`/tp`、其他模组）—— 由
+     * [com.shusheng.cobblemarket.mixin.ServerPlayNetworkHandlerMixin] 注入
+     * `ServerPlayNetworkHandler.requestTeleport` 调用（2026-11-26 用户实测）。
+     *
+     * ⚠ 为什么需要单独处理：附身时相机实体 = 目标，原版跟随每 tick 会把身体拽回相机 ——
+     *   监视者 `/tp` 离开会被**静默**拉回（软牵引看的是「相机实体」离目标多远，此时距离 0
+     *   ⇒ 不触发，也就没有黄字提示）；同时客户端自己的位置被 `/tp` 改到了远处（服务端身体已被
+     *   跟随拉回，但位置包只在相机跨区块时才补）⇒ 背包预览缺名字、状态错乱。
+     *
+     * 处理（**保持附身**，与未附身时「被带回」的语义一致）：
+     * - 目的地离目标 > [MAX_DISTANCE]：标记强制同步 + 打开相机重绑窗口（传送可能触发服务端实体追踪
+     *   的「移除 → 重新追踪」）+ 发黄字提示；
+     * - 近距离：只标记强制同步（身体本来就会被跟随拉回）。
+     *
+     * ⚠ 目的地 ≈ 身体当前位置的调用一律忽略 —— 我们自己发的同步包 / 原版 `setCameraEntity`
+     *   的自传送都会走到这里，不拦会自我循环。
+     */
+    @JvmStatic
+    fun onPeekerTeleport(peeker: ServerPlayerEntity, x: Double, y: Double, z: Double) {
+        if (abs(peeker.x - x) < 1.0E-2 && abs(peeker.y - y) < 1.0E-2 && abs(peeker.z - z) < 1.0E-2) return
+        val server = peeker.server ?: return
+        val saved = PeekState.get(server).get(peeker.uuid) ?: return
+        if (!peeker.isSpectator) return
+        val camera = peeker.cameraEntity ?: return
+        if (camera === peeker) return
+        if (peeker.serverWorld !== camera.world) return
+        // ⚠ 目的地 ≈ 相机位置 = **我们自己发的同步包**（`syncPossessedClientPosition` 用相机坐标），
+        //   不是「监视者被传送」，直接忽略 —— 否则会自己触发自己、每 tick 递归重排
+        if (abs(camera.x - x) < 1.0E-2 && abs(camera.y - y) < 1.0E-2 && abs(camera.z - z) < 1.0E-2) return
+        val target = server.playerManager.getPlayer(saved.targetUuid) ?: return
+        if (peeker.serverWorld !== target.serverWorld) return
+        // ⚠ 延后 1 tick：见 [pendingPossessResyncAt] 的说明（/tp 在本 tick 的世界 tick 之后才生效）
+        pendingPossessResyncAt[peeker.uuid] = server.ticks + 1
+        val dx = x - target.x
+        val dy = y - target.y
+        val dz = z - target.z
+        if (dx * dx + dy * dy + dz * dz > MAX_DISTANCE * MAX_DISTANCE) {
+            // 远距离：身体会被原版跟随拉回，但客户端那侧可能把目标实体「移除 → 重新追踪」⇒
+            // 打开相机重绑窗口，并把「被带回」的提示补上（与未附身时同一条文案）
+            cameraResendUntil[peeker.uuid] = server.ticks + CAMERA_RESEND_TICKS
+            sendLeashNotice(peeker)
+        }
+    }
+
+    /**
+     * 附身时把**服务端身体位置**补发给客户端（2026-11-26，用户实测：附身时目标远距离传送后视角只剩天空）。
+     *
+     * ⚠ 原版 `ServerPlayerEntity.tick()` 在附身状态下每 tick 会把监视者的**服务端身体**拽到相机实体身上
+     *   （`updatePositionAndAngles` + `ServerChunkManager.updatePosition`），但**从不给客户端发
+     *   「你自己在哪」的位置包** —— 客户端那份玩家坐标一直停在附身那一刻。目标传送 / 跑远之后，
+     *   客户端按自己（过期的）位置判断区块视野：区块被丢弃（`Ignoring chunk since it's not in the
+     *   view range`）或不渲染（Sodium 的可见性判断用的是玩家实体位置）⇒ 世界里只剩天空。
+     *   按 Shift 取消附身时，原版 `setCameraEntity(self)` 内部会 `teleport()` 补发位置包，
+     *   客户端坐标这才被校正、区块立刻恢复 —— 与用户观测完全一致。
+     *   这是原版旁观附身的已知 bug（MC-148993 / MC-254620），Paper 的修法同样是「给客户端补发位置包」。
+     *
+     * 做法：只在**附身**（相机实体 ≠ 自己）时，身体每跨一个区块补发一次绝对坐标同步 ——
+     *   16 格一包：正常走路几秒一包、远距离传送只一包，开销可忽略。
+     * ⚠ 不附身时**不能发**：那时客户端自己控制移动，多发位置包会和服务端打架。
+     * ⚠ 用 `networkHandler.requestTeleport`（`Set.of()` = 绝对坐标），**不要**用 `teleport()`：
+     *   后者还会 stopRiding / wakeUp / 加 POST_TELEPORT 票据，那是「停监视 / 软牵引」的重路径。
+     */
+    private fun syncPossessedClientPosition(peeker: ServerPlayerEntity, now: Int) {
+        val camera = peeker.cameraEntity
+        if (camera == null || camera === peeker) {
+            // 没附身（或已解除）：清掉记录，下次附身重新开始计
+            lastPossessSyncChunk.remove(peeker.uuid)
+            cameraResendUntil.remove(peeker.uuid)
+            pendingPossessResyncAt.remove(peeker.uuid)
+            return
+        }
+        // 跨维度由 tick 前面的维度检查结束会话，这里不处理
+        if (peeker.serverWorld !== camera.world) return
+        // 刚被外部 `/tp` 过（见 [onPeekerTeleport]）：到期后强制补一次同步，把客户端位置拉回**相机**处
+        // ⚠ 用**相机实体**的坐标，而不是「身体」的：身体是否已跟随回来依赖 tick 顺序，
+        //   而相机位置永远是对的（2026-11-26 实测：用身体时同步包发出去的是 /tp 落点，等于没修）
+        val resyncAt = pendingPossessResyncAt[peeker.uuid]
+        if (resyncAt != null && now >= resyncAt) {
+            pendingPossessResyncAt.remove(peeker.uuid)
+            try {
+                peeker.networkHandler.requestTeleport(camera.x, camera.y, camera.z, camera.yaw, camera.pitch)
+            } catch (e: Exception) {
+                CobbleMarket.LOGGER.warn(
+                    "Peek: failed to resync client position for {}: {}",
+                    peeker.gameProfile.name, e.message
+                )
+            }
+        }
+        // 兜底节流同步：附身期间每秒把客户端自身位置对到相机一次。
+        // 目的 = 不依赖任何单次事件的时序（/tp、跟随、实体重追踪）；客户端自己的位置只影响本地渲染
+        // （例如背包预览里名字标签的 64 格可见性），1 包/秒的开销可忽略。
+        if (now % 20 == 0) {
+            try {
+                peeker.networkHandler.requestTeleport(camera.x, camera.y, camera.z, camera.yaw, camera.pitch)
+            } catch (e: Exception) {
+                CobbleMarket.LOGGER.warn(
+                    "Peek: failed to periodic-sync client position for {}: {}",
+                    peeker.gameProfile.name, e.message
+                )
+            }
+        }
+        // ⚠ 触发用**相机实体**的区块（不依赖原版身体跟随是否真的发生）
+        val camChunk = camera.chunkPos
+        val prev = lastPossessSyncChunk.put(peeker.uuid, camChunk.toLong())
+        if (prev != camChunk.toLong()) {
+            try {
+                if (peeker.chunkPos != camChunk) {
+                    // 兜底：原版每 tick 会把身体拽到相机处，理论上走不到这里；真没跟上（其他模组 / 平台
+                    // 改动导致）就用 teleport 把身体和区块票据一起带过去，同时给客户端发绝对坐标
+                    CobbleMarket.LOGGER.warn(
+                        "Peek: possessed body lags behind camera for {} (body {}, camera {}); teleporting body",
+                        peeker.gameProfile.name, peeker.chunkPos, camChunk
+                    )
+                    peeker.teleport(peeker.serverWorld, camera.x, camera.y, camera.z, peeker.yaw, peeker.pitch)
+                } else {
+                    // 同步到**相机**位置（身体可能因 tick 顺序滞后一 tick；相机永远是对的）
+                    peeker.networkHandler.requestTeleport(camera.x, camera.y, camera.z, camera.yaw, camera.pitch)
+                }
+            } catch (e: Exception) {
+                CobbleMarket.LOGGER.warn(
+                    "Peek: failed to sync client position for {}: {}",
+                    peeker.gameProfile.name, e.message
+                )
+            }
+            // ⚠ 远距离跳变（> 2 区块）会触发服务端实体追踪的「移除 → 重新追踪」：客户端把目标实体
+            //   删掉再新建一个，而它的相机引用还指着**旧实体对象**（冻结在旧坐标，那片区块也已被卸载）
+            //   ⇒ 视角只剩天空（2026-11-26 用户实测日志：camera 卡在旧坐标、旧区块 loaded=false）。
+            //   在接下来 [CAMERA_RESEND_TICKS] tick 里反复重发 SetCameraEntity，等客户端重新追踪到
+            //   目标后把相机绑到新实体上。走路的小幅跨区块不重发（不会触发移除）。
+            val prevX = prev?.let { ChunkPos.getPackedX(it) }
+            val prevZ = prev?.let { ChunkPos.getPackedZ(it) }
+            if (prevX == null || prevZ == null ||
+                abs(camChunk.x - prevX) > 2 || abs(camChunk.z - prevZ) > 2
+            ) {
+                cameraResendUntil[peeker.uuid] = now + CAMERA_RESEND_TICKS
+            }
+        }
+        val resendUntil = cameraResendUntil[peeker.uuid]
+        if (resendUntil != null) {
+            if (now <= resendUntil) {
+                forceCamera(peeker, camera)
+            } else {
+                cameraResendUntil.remove(peeker.uuid)
+            }
         }
     }
 
@@ -971,6 +1355,8 @@ object PeekService {
      */
     fun onPlayerJoin(player: ServerPlayerEntity) {
         val server = player.server
+        // 重登后夜视开关**默认关**（与客户端 HUD 的重置一致）——易失状态不跨会话
+        nightVisionPeekers.remove(player.uuid)
         if (PeekState.get(server).get(player.uuid) == null) return
         // 重进时允许重试上次「玩家数据落盘失败」的清理
         blockedCleanup.remove(player.uuid)

@@ -18,6 +18,13 @@ class MarketState private constructor() : PersistentState() {
     private val pendingBalances = mutableMapOf<UUID, Long>()
     private val pendingReturns = mutableMapOf<UUID, MutableList<MarketListing>>()
 
+    /**
+     * **玩家头像脸档案**（2026-11-30，新 NBT 键 `playerFaces`）：uuid → 8×8 脸部 PNG 字节。
+     * 玩家进服后由客户端上报自己的脸；交易界面画离线玩家头像时按需下发
+     * （解决离线服 v3 UUID 在 Mojang 查不到皮肤的问题）。挂单结构不动，与挂单解耦。
+     */
+    private val playerFaces = mutableMapOf<UUID, ByteArray>()
+
     fun addListing(listing: MarketListing) {
         listings[listing.id] = listing
         markDirty()
@@ -243,6 +250,55 @@ class MarketState private constructor() : PersistentState() {
         return returned
     }
 
+    /**
+     * **按 id 领取**指定退回条目（抽奖奖品「展示结束后自动发放」用，2026-11-29）：
+     * 只处理 [ids] 里的条目，其余原样留在待领取。领取失败（PC 也满）的留在待领取。
+     *
+     * @return 成功归还要领取的条目数
+     */
+    fun claimReturnsByIds(player: ServerPlayerEntity, ids: Collection<UUID>): Int {
+        if (ids.isEmpty()) return 0
+        val playerReturns = pendingReturns[player.uuid] ?: return 0
+        val remaining = mutableListOf<MarketListing>()
+        var returned = 0
+        playerReturns.forEach { listing ->
+            if (listing.id !in ids) {
+                remaining.add(listing)
+                return@forEach
+            }
+            val success = try {
+                returnPokemon(player, listing)
+            } catch (e: Exception) {
+                CobbleMarket.LOGGER.warn(
+                    "Gacha claim: failed returning pokemon listing {} to {}: {}",
+                    listing.id, player.uuid, e.message
+                )
+                false
+            }
+            if (success) {
+                returned++
+                listings.remove(listing.id)
+                try {
+                    com.shusheng.cobblemarket.event.MarketEvents.RETURN.trigger(
+                        com.shusheng.cobblemarket.event.ReturnEvent(player.uuid, listing)
+                    )
+                } catch (e: Exception) {
+                    // 事件订阅者异常只影响日志，精灵已归还，绝不重新入队（否则会重复发放）
+                    CobbleMarket.LOGGER.warn("Return event handler failed for listing {}: {}", listing.id, e.message)
+                }
+            } else {
+                remaining.add(listing)
+            }
+        }
+        if (remaining.isEmpty()) pendingReturns.remove(player.uuid) else pendingReturns[player.uuid] = remaining
+        // ⚠ **必须标脏**（2026-11-30 修复）：抽奖「停格自动发放」走的正是这里 —— 漏标脏会导致
+        //   ① 待领取的移除不落盘（重启后精灵复活、可重复领取）
+        //   ② PersistHelper 的 mtime 验证看到「什么都没写」→ 误报「保存失败」红字
+        //   （用户连续抽奖后实测报出）。物品侧的 claimReturnsByIds 一直有 markDirty，这里对齐。
+        if (returned > 0) markDirty()
+        return returned
+    }
+
     private fun returnPokemon(player: ServerPlayerEntity, listing: MarketListing): Boolean {
         val pokemon = com.shusheng.cobblemarket.util.PokemonLoader.fromNbt(
             player.serverWorld.registryManager, listing.pokemonNbt
@@ -252,6 +308,17 @@ class MarketState private constructor() : PersistentState() {
     }
 
     fun markModified() = markDirty()
+
+    /** 存/更新某玩家的脸（上限 [MAX_PLAYER_FACES] 人防存档膨胀；超出后不接受新玩家） */
+    fun setPlayerFace(uuid: UUID, face: ByteArray) {
+        if (face.isEmpty()) return
+        if (uuid !in playerFaces && playerFaces.size >= MAX_PLAYER_FACES) return
+        playerFaces[uuid] = face
+        markDirty()
+    }
+
+    /** 取某玩家的脸（空 = 没有档案，调用方回空包） */
+    fun playerFace(uuid: UUID): ByteArray? = playerFaces[uuid]
 
     fun addPendingBalance(playerUuid: UUID, amount: Long) {
         pendingBalances[playerUuid] = (pendingBalances[playerUuid] ?: 0L) + amount
@@ -289,10 +356,23 @@ class MarketState private constructor() : PersistentState() {
             returns.put(uuid.toString(), rlist)
         }
         nbt.put("pendingReturns", returns)
+
+        // 玩家脸档案（新键，只增不改；旧档没有这个键 = 空表）
+        val faces = NbtList()
+        playerFaces.forEach { (uuid, face) ->
+            val entry = NbtCompound()
+            entry.putString("uuid", uuid.toString())
+            entry.putByteArray("face", face)
+            faces.add(entry)
+        }
+        nbt.put("playerFaces", faces)
         return nbt
     }
 
     companion object {
+        /** 脸档案上限（防存档膨胀）：2000 人 × 几百字节 ≈ 几百 KB，足够任何服务器 */
+        private const val MAX_PLAYER_FACES = 2000
+
         private val TYPE = PersistentState.Type(
             { MarketState() },
             { nbt, _ ->
@@ -328,6 +408,17 @@ class MarketState private constructor() : PersistentState() {
                             pendingReturns[UUID.fromString(key)] = mlist
                         } catch (e: Exception) {
                             CobbleMarket.LOGGER.warn("Skipping corrupted pending return entry '{}': {}", key, e.message)
+                        }
+                    }
+                    // 玩家脸档案（新键；逐条容错，损坏条目跳过）
+                    nbt.getList("playerFaces", NbtList.COMPOUND_TYPE.toInt()).forEach { element ->
+                        try {
+                            val entry = element as NbtCompound
+                            val uuid = UUID.fromString(entry.getString("uuid"))
+                            val face = entry.getByteArray("face")
+                            if (face.isNotEmpty()) playerFaces[uuid] = face
+                        } catch (e: Exception) {
+                            CobbleMarket.LOGGER.warn("Skipping corrupted player face: {}", e.message)
                         }
                     }
                     // 迁移清理：终态且未被任何待领取列表引用的挂单是历史遗留孤儿数据，

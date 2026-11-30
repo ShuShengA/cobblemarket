@@ -176,6 +176,11 @@ fun overviewLines(
      * 且 ID 卡是固定布局、多出来的标记行会把排版撑乱（2026-11-17 用户实测发现）。
      */
     showMarks: Boolean = true,
+    /**
+     * 是否渲染**本服累计在线时长**（默认 true = 总览悬停窗；2026-11-26）。
+     * **ID 卡必须传 false**：固定布局，加行会把排版撑乱。
+     */
+    showPlayTime: Boolean = true,
 ): List<OverviewLine> {
     val out = mutableListOf<OverviewLine>()
 
@@ -193,6 +198,17 @@ fun overviewLines(
         )
     } else {
         OverviewLine(nameText)
+    }
+
+    // 本服累计在线时长（2026-11-26）：**第一条信息行**（名字行下面、各分组之前）——
+    // 用户要求放在显眼位置；数据 = 原版统计 minecraft:play_time（历史数据都在）。
+    // ⚠ 未知（离线且没有快照 / 旧快照没这个字段）也画一行「游戏时长：—」，别整行消失
+    //   （与余额/图鉴「拿不到就显示 —」同一口径）。
+    if (showPlayTime) {
+        out += OverviewLine(
+            r.playTimeTicks?.takeIf { it >= 0 }?.let { PlayTimeText.full(it) }
+                ?: PlayTimeText.unknown()
+        )
     }
 
     if (groups) out += group("market")

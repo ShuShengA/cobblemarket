@@ -1434,6 +1434,10 @@ class AdminPokemonScreen : Screen(Text.translatable("cobblemarket.op.pokemon")) 
         if (listings.getOrNull(index)?.illegal == true) {
             EntryBadgeRenderer.drawIllegalBadge(context, x, y, size)
         }
+        // altfusion 融合证章角标（**右下角**，2026-11-30）
+        if (listings.getOrNull(index)?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
+            EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
+        }
     }
 
     // tooltip 内容缓存：内容只取决于条目，悬停同一行时每帧重建全部文本行是悬停掉帧主因
@@ -1738,6 +1742,10 @@ class AdminPokemonScreen : Screen(Text.translatable("cobblemarket.op.pokemon")) 
         // ⚠ 画在 `confirmRenderable` 块**之外**（图标槽先画了，角标不该跟着 3D 模型一起等）
         if (entry.illegal) {
             EntryBadgeRenderer.drawIllegalBadge(context, iconX, iconY, iconSize)
+        }
+        // altfusion 融合证章角标（**右下角**，2026-11-30）
+        if (EntryBadgeRenderer.hasAltFusionMark(entry.marks)) {
+            EntryBadgeRenderer.drawAltFusionBadge(context, iconX, iconY, iconSize)
         }
 
         // 完整信息行（与市场列表悬停 tooltip 结构一致）：名字★Lv / 类型 / 性格特性 / 携带物 / IV / 技能 / 证章 / 卖家 / 价格

@@ -135,14 +135,14 @@ object MarketCommands {
                                 )
                             )
                         )
-                        // 领取周期（小时）：24 = 每日、168 = 每周、720 = 每月；随时可改（滚动冷却）
+                        // 领取周期（小时）：24 = 每日、168 = 每周、720 = 每月、**0 = 仅能领取一次**；随时可改（滚动冷却）
                         .then(CommandManager.literal("period")
                             .then(CommandManager.argument("id", StringArgumentType.word())
                                 .suggests(::suggestShopIds)
                                 .then(CommandManager.argument(
                                     "hours",
                                     com.mojang.brigadier.arguments.IntegerArgumentType.integer(
-                                        1, com.shusheng.cobblemarket.currency.MAX_CLAIM_HOURS
+                                        0, com.shusheng.cobblemarket.currency.MAX_CLAIM_HOURS
                                     )
                                 ).executes(::customShopPeriod))
                             )
@@ -608,10 +608,40 @@ object MarketCommands {
                         )
                     )
                     .then(CommandManager.literal("peekmark")
-                        // 与面板同一判据：共用 overview 节点（服主恒真、不认 OP）；只允许玩家执行
+                        // 与面板同一判据：共用 overview 节点（服主恒真、不认 OP）。
+                        // ⚠ 服主（含控制台）也放行 —— 下面 clearother / clearall 是清理「死标记」的
+                        //   服主专用命令（标记者被封号 / 长期不上线时只能由服主清）
                         .requires { source ->
-                            source.player?.let { MarketPermissions.has(it, MarketPermissions.OVERVIEW) } == true
+                            MarketPermissions.isServerOwner(source) ||
+                                source.player?.let { MarketPermissions.has(it, MarketPermissions.OVERVIEW) } == true
                         }
+                        // 仅服主：清除**某人对某目标**的标记（标记者已封号 / 不上线时用）
+                        .then(CommandManager.literal("clearother")
+                            .requires { MarketPermissions.isServerOwner(it) }
+                            .then(CommandManager.argument("player", StringArgumentType.word())
+                                .suggests(::suggestOnlinePlayerNames)
+                                .then(CommandManager.argument("marker", StringArgumentType.word())
+                                    .suggests(::suggestOnlinePlayerNames)
+                                    .executes { ctx ->
+                                        peekMarkClearOther(
+                                            ctx,
+                                            StringArgumentType.getString(ctx, "player"),
+                                            StringArgumentType.getString(ctx, "marker")
+                                        )
+                                    }
+                                )
+                            )
+                        )
+                        // 仅服主：清除**目标身上的全部标记**
+                        .then(CommandManager.literal("clearall")
+                            .requires { MarketPermissions.isServerOwner(it) }
+                            .then(CommandManager.argument("player", StringArgumentType.word())
+                                .suggests(::suggestOnlinePlayerNames)
+                                .executes { ctx ->
+                                    peekMarkClearAll(ctx, StringArgumentType.getString(ctx, "player"))
+                                }
+                            )
+                        )
                         .then(CommandManager.literal("clear")
                             .then(CommandManager.argument("player", StringArgumentType.word())
                                 .suggests(::suggestOnlinePlayerNames)
@@ -731,6 +761,69 @@ object MarketCommands {
         PeekNetwork.refreshTargets(player)
         source.sendFeedback(
             { Text.translatable("cobblemarket.command.peekmark.cleared", name).formatted(Formatting.GREEN) },
+            false
+        )
+        return 1
+    }
+
+    /**
+     * `/market peekmark clearother <目标> <标记者>`（**仅服主**）：
+     * 清除「标记者」打在「目标」上的那一条标记 —— 标记者被封号 / 长期不上线时的清理入口。
+     * 两个名字都支持离线（usercache 解析）。清完推一次面板名单给在线的执行者。
+     */
+    private fun peekMarkClearOther(
+        context: CommandContext<ServerCommandSource>,
+        targetName: String,
+        markerName: String,
+    ): Int {
+        val source = context.source
+        val target = resolveMarkTargetUuid(source, targetName) ?: run {
+            source.sendError(Text.translatable("cobblemarket.command.peekmark.unknown", targetName))
+            return 0
+        }
+        val marker = resolveMarkTargetUuid(source, markerName) ?: run {
+            source.sendError(Text.translatable("cobblemarket.command.peekmark.unknown", markerName))
+            return 0
+        }
+        val state = PeekMarkState.get(source.server)
+        if (!state.clear(target, marker)) {
+            source.sendError(
+                Text.translatable("cobblemarket.command.peekmark.clearother_none", markerName, targetName)
+            )
+            return 0
+        }
+        state.saveNow(source.server)
+        source.player?.let { PeekNetwork.refreshTargets(it) }
+        source.sendFeedback(
+            {
+                Text.translatable("cobblemarket.command.peekmark.clearother_done", markerName, targetName)
+                    .formatted(Formatting.GREEN)
+            },
+            false
+        )
+        return 1
+    }
+
+    /** `/market peekmark clearall <目标>`（**仅服主**）：清除目标身上的全部标记 */
+    private fun peekMarkClearAll(context: CommandContext<ServerCommandSource>, targetName: String): Int {
+        val source = context.source
+        val target = resolveMarkTargetUuid(source, targetName) ?: run {
+            source.sendError(Text.translatable("cobblemarket.command.peekmark.unknown", targetName))
+            return 0
+        }
+        val state = PeekMarkState.get(source.server)
+        val removed = state.clearAll(target)
+        if (removed == 0) {
+            source.sendError(Text.translatable("cobblemarket.command.peekmark.clearall_none", targetName))
+            return 0
+        }
+        state.saveNow(source.server)
+        source.player?.let { PeekNetwork.refreshTargets(it) }
+        source.sendFeedback(
+            {
+                Text.translatable("cobblemarket.command.peekmark.clearall_done", targetName, removed)
+                    .formatted(Formatting.GREEN)
+            },
             false
         )
         return 1
@@ -1286,6 +1379,8 @@ object MarketCommands {
         }
         val name = shop.name
         val entries = shop.entryCount()
+        // 抽奖店没有格子商品，回执改成「奖池一并清除」（2026-11-30 排查）
+        val gacha = shop.mode == CustomShopMode.GACHA
         if (!state.delete(id)) {
             source.sendError(Text.translatable("cobblemarket.shop.err.not_found", id))
             return 0
@@ -1295,7 +1390,11 @@ object MarketCommands {
         CustomShopClaimState.get(source.server).clearShop(id.trim().lowercase())
         com.shusheng.cobblemarket.util.PersistHelper.requestSave(source.server)
         source.sendFeedback({
-            Text.translatable("cobblemarket.shop.deleted", id, name, entries).formatted(Formatting.GREEN)
+            (if (gacha) {
+                Text.translatable("cobblemarket.shop.deleted_gacha", id, name)
+            } else {
+                Text.translatable("cobblemarket.shop.deleted", id, name, entries)
+            }).formatted(Formatting.GREEN)
         }, false)
         return 1
     }
@@ -1437,16 +1536,21 @@ object MarketCommands {
             source.sendError(customShopErrorText(CustomShopError.INVALID_TYPE, raw))
             return 0
         }
-        val error = CustomShopState.get(source.server).setType(id, type)
+        val state = CustomShopState.get(source.server)
+        val error = state.setType(id, type)
         if (error != null) {
             source.sendError(customShopErrorText(error))
             return 0
         }
         com.shusheng.cobblemarket.util.PersistHelper.requestSave(source.server)
+        // 回执文案按模式分：抽奖店不说「出售」（2026-11-29 用户指出）
+        val gacha = state.find(id)?.mode == com.shusheng.cobblemarket.currency.CustomShopMode.GACHA
+        val msgKey = if (gacha) "cobblemarket.shop.type_set_gacha" else "cobblemarket.shop.type_set"
         source.sendFeedback({
-            Text.translatable("cobblemarket.shop.type_set", id, customShopTypeText(type)).formatted(Formatting.GREEN)
+            Text.translatable(msgKey, id, customShopTypeText(type)).formatted(Formatting.GREEN)
         }, false)
-        if (type != CustomShopType.BOTH) {
+        // 「另一类商品已隐藏」只对普通/领取店有意义（抽奖店没有格子商品）
+        if (type != CustomShopType.BOTH && !gacha) {
             source.sendFeedback({ Text.translatable("cobblemarket.shop.type_hidden_hint") }, false)
         }
         return 1
@@ -1512,10 +1616,16 @@ object MarketCommands {
             return 0
         }
         com.shusheng.cobblemarket.util.PersistHelper.requestSave(source.server)
+        // 回执按模式分：抽奖店没有「商品各自冷却」，别带上后半句（2026-11-30 排查）
+        val shop = state.find(id)
         source.sendFeedback({
-            Text.translatable(
-                "cobblemarket.shop.cooldown_set", id, hours, state.find(id)?.itemCooldownHours ?: 0
-            ).formatted(Formatting.GREEN)
+            if (shop?.mode == CustomShopMode.GACHA) {
+                Text.translatable("cobblemarket.shop.cooldown_set_gacha", id, hours)
+            } else {
+                Text.translatable(
+                    "cobblemarket.shop.cooldown_set", id, hours, shop?.itemCooldownHours ?: 0
+                )
+            }.formatted(Formatting.GREEN)
         }, false)
         return 1
     }
@@ -1572,11 +1682,14 @@ object MarketCommands {
                 }
             )
         }
+        // 回执按模式分：抽奖店不说「可立即购买」（2026-11-30 排查，与 type_set_gacha 同一口径）
+        val resetKey = when {
+            claimShop -> "cobblemarket.shop.claim_reset"
+            shop.mode == CustomShopMode.GACHA -> "cobblemarket.shop.cooldown_reset_gacha"
+            else -> "cobblemarket.shop.cooldown_reset"
+        }
         source.sendFeedback({
-            Text.translatable(
-                if (claimShop) "cobblemarket.shop.claim_reset" else "cobblemarket.shop.cooldown_reset",
-                shop.id
-            ).formatted(Formatting.GREEN)
+            Text.translatable(resetKey, shop.id).formatted(Formatting.GREEN)
         }, false)
         return 1
     }

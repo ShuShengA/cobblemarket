@@ -2179,6 +2179,10 @@ class MarketScreen : Screen(Text.translatable("cobblemarket.gui.title")) {
         if (entry.illegal) {
             EntryBadgeRenderer.drawIllegalBadge(context, iconX, iconY, iconSize)
         }
+        // **altfusion 融合证章角标**（右下角，2026-11-30）：与左上/右上两枚互不冲突、不交替
+        if (EntryBadgeRenderer.hasAltFusionMark(entry.marks)) {
+            EntryBadgeRenderer.drawAltFusionBadge(context, iconX, iconY, iconSize)
+        }
 
         // 完整信息行（与市场列表悬停 tooltip 结构一致）：名字★Lv / 类型 / 性格特性 / 携带物 / IV / 技能 / 证章 / 卖家 / 价格
         // 弹窗被屏幕压矮时**信息区可滚动**：只画可视区（scissor 裁剪），起始 y 减去滚动偏移
@@ -2345,6 +2349,10 @@ class MarketScreen : Screen(Text.translatable("cobblemarket.gui.title")) {
         //   列表是筛选后的视图，下标对不上就会把 A 的角标画到 B 头上
         if (listings.getOrNull(index)?.illegal == true) {
             EntryBadgeRenderer.drawIllegalBadge(context, x, y, size)
+        }
+        // altfusion 融合证章角标（**右下角**）：下标口径与上两枚一致
+        if (listings.getOrNull(index)?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
+            EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
         }
     }
 

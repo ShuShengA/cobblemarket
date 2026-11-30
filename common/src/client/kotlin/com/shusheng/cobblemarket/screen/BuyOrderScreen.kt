@@ -2904,6 +2904,10 @@ class BuyOrderScreen(
             if (listing?.illegal == true) {
                 EntryBadgeRenderer.drawIllegalBadge(context, iconX, iconY, iconSize)
             }
+            // altfusion 融合证章角标（**右下角**，2026-11-30）
+            if (listing?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
+                EntryBadgeRenderer.drawAltFusionBadge(context, iconX, iconY, iconSize)
+            }
 
             // 完整精灵信息行（与市场购买确认弹窗同一渲染器：名字★Lv/类型/性格特性/携带物/IVs 六行/卖家/价格）
             // ⚠ listing / listingName 在**函数开头（定宽之前）**已构造好 —— 弹窗宽度就是按它量的，这里复用

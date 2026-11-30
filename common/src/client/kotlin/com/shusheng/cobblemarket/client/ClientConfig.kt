@@ -216,6 +216,15 @@ object ClientConfig {
     var quickCommands: List<QuickCommandBind?> = List(QUICK_COMMAND_SLOTS) { null }
         private set
 
+    /**
+     * 照片编辑器贴图窗口的隐藏「玩家头颅」tab 是否已解锁（2026-11-25 彩蛋：
+     * 在贴图窗口连点置灰的下一页箭头 3 次）。解锁后**永久保留**、没有撤回入口。
+     *
+     * ⚠ 彩蛋性质：不在设置界面出现，`save()` 的 `_comments` 里也**不写**这一项的说明。
+     */
+    var photoSecretTabUnlocked: Boolean = false
+        private set
+
     /** 快捷指令槽位数：ID 卡左右两侧各 2×2 */
     const val QUICK_COMMAND_SLOTS = 8
 
@@ -279,6 +288,8 @@ object ClientConfig {
             // 通知（2026-10-07 新增）：无字段（旧版本升级）同样按新默认「开」
             marketNotice = data["marketNotice"] as? Boolean ?: true
             marketNoticeSound = data["marketNoticeSound"] as? Boolean ?: true
+            // 彩蛋：贴图窗口隐藏 tab 的解锁状态（无字段 = 未解锁）
+            photoSecretTabUnlocked = data["photoSecretTabUnlocked"] as? Boolean ?: false
             if (legacy != null) save()
         } catch (e: Exception) {
             CobbleMarketClient.LOGGER.warn("Failed to load client config: ${e.message}")
@@ -298,6 +309,12 @@ object ClientConfig {
 
     fun setMarketNoticeSound(v: Boolean) {
         marketNoticeSound = v
+        save()
+    }
+
+    /** 照片编辑器隐藏 tab 解锁（彩蛋，解锁后永久保留） */
+    fun setPhotoSecretTabUnlocked(v: Boolean) {
+        photoSecretTabUnlocked = v
         save()
     }
 
@@ -500,7 +517,9 @@ object ClientConfig {
                                 "name" to (bind?.name ?: ""),
                                 "command" to (bind?.command ?: "")
                             )
-                        }
+                        },
+                        // 彩蛋状态：照常落盘，但不在 _comments 里写说明（不剧透）
+                        "photoSecretTabUnlocked" to photoSecretTabUnlocked
                     )
                 )
             )

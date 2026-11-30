@@ -379,6 +379,10 @@ class PokemonReturnScreen : Screen(Text.translatable("cobblemarket.return.title"
         if (pokemon.getOrNull(index)?.illegal == true) {
             EntryBadgeRenderer.drawIllegalBadge(context, x, y, size)
         }
+        // altfusion 融合证章角标（**右下角**，2026-11-30）
+        if (pokemon.getOrNull(index)?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
+            EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
+        }
     }
 
     // tooltip 内容缓存：内容只取决于条目，悬停同一行时每帧重建全部文本行是悬停掉帧主因

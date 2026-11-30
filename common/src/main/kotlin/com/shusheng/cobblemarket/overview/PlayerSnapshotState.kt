@@ -42,6 +42,11 @@ class PlayerSnapshotState private constructor() : PersistentState() {
          * 总览里离线玩家不在 usercache 时用它兜底，别让界面显示一串 UUID。
          */
         val name: String? = null,
+        /**
+         * 记录时的**累计在线时长**（tick，原版统计 `minecraft:play_time`；2026-11-26）。
+         * -1 = 旧快照没有这个字段（未知）—— 界面显示「—」，等玩家下次下线/刷新时补上。
+         */
+        val playTimeTicks: Int = -1,
     )
 
     private val snapshots = mutableMapOf<UUID, Snapshot>()
@@ -57,13 +62,25 @@ class PlayerSnapshotState private constructor() : PersistentState() {
      *
      * ⚠ **内容没变就不写**（比较时**排除时间戳**）：否则等于每 5 分钟把存档整个标脏一次、
      * 白增写盘 —— 同 `PointsRankingExport` 的"只写变化"。
+     *
+     * ⚠ 2026-11-26 起累计在线时长也参与比较：在线时长只增 ⇒ 有在线玩家的服**每 5 分钟必然标脏一次**
+     *   （写的是本状态这一层的 NBT，量级几 KB，且与自动保存同节奏）。这是有意的取舍 ——
+     *   离线 / 崩溃后读到的时长大致是「最后下线或最近 5 分钟内」的，不会落后一整个在线期。
      */
-    fun record(uuid: UUID, name: String?, balance: Long, dexSeen: Int, dexCaught: Int, now: Long) {
+    fun record(
+        uuid: UUID,
+        name: String?,
+        balance: Long,
+        dexSeen: Int,
+        dexCaught: Int,
+        playTimeTicks: Int,
+        now: Long,
+    ) {
         val old = snapshots[uuid]
         if (old != null && old.balance == balance && old.dexSeen == dexSeen &&
-            old.dexCaught == dexCaught && old.name == name
+            old.dexCaught == dexCaught && old.name == name && old.playTimeTicks == playTimeTicks
         ) return
-        snapshots[uuid] = Snapshot(balance, dexSeen, dexCaught, now, name)
+        snapshots[uuid] = Snapshot(balance, dexSeen, dexCaught, now, name, playTimeTicks)
         markDirty()
     }
 
@@ -76,6 +93,8 @@ class PlayerSnapshotState private constructor() : PersistentState() {
             entry.putInt("dexCaught", s.dexCaught)
             entry.putLong("recordedAt", s.recordedAt)
             s.name?.let { entry.putString("name", it) }
+            // 累计在线时长（2026-11-26 追加；旧档没有 = -1 未知）
+            entry.putInt("playTime", s.playTimeTicks)
             map.put(uuid.toString(), entry)
         }
         nbt.put("snapshots", map)
@@ -106,6 +125,8 @@ class PlayerSnapshotState private constructor() : PersistentState() {
                                 } else {
                                     null
                                 },
+                                // 旧快照没有这个键 ⇒ -1（未知）—— 与「真的是 0」区分开
+                                playTimeTicks = if (entry.contains("playTime")) entry.getInt("playTime") else -1,
                             )
                         } catch (e: Exception) {
                             CobbleMarket.LOGGER.warn("Skipping corrupted overview snapshot for '{}': {}", key, e.message)

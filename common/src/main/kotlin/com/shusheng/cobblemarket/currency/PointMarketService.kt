@@ -111,6 +111,11 @@ enum class PointMarketError {
     NOT_FOR_SALE,
     /** 这是**普通购买店**，没有东西可领 */
     NOT_A_CLAIM_SHOP,
+    /**
+     * **一次性领取店已领取过**（`claimHours = 0`，新手礼包）：每个玩家只能领一次，
+     * 领过就永久不能再领（2026-11-29 用户拍板）。
+     */
+    CLAIM_ONCE_DONE,
 
     /**
      * **购买冷却中**（2026-10-25）：商店冷却或这一格的冷却还没结束。
@@ -877,10 +882,19 @@ object PointMarketService {
         if (!isNearBoundNpc(player, shop)) return PointMarketClaimResult.Failure(PointMarketError.TOO_FAR)
 
         val now = System.currentTimeMillis()
-        val periodMs = shop.claimHours.coerceIn(1, MAX_CLAIM_HOURS) * 3_600_000L
+        // **0 = 每个玩家只能领取一次**（新手礼包，2026-11-29 用户拍板）：
+        // periodMs 传 0 表示"永不过期"（[CustomShopClaimState.periodFor] 当 0 处理）。
+        // ⚠ 别 coerceIn(1, …) —— 那会把 0 变成"每小时刷新"，相当于无限领
+        val periodMs = if (shop.claimHours <= 0) 0L
+        else shop.claimHours.coerceIn(1, MAX_CLAIM_HOURS) * 3_600_000L
         val state = CustomShopClaimState.get(server)
         // 过期会在这里原地重置（清空已领计数，不累积）
         val period = state.periodFor(shop.id, player.uuid, now, periodMs)
+        // 一次性店（新手礼包）：领过就永久不能再领 —— 先给出准确提示，
+        // 别落到"逐格剩余都是 0"的笼统「暂无可领取」
+        if (periodMs <= 0L && period.startedAt > 0L) {
+            return PointMarketClaimResult.Failure(PointMarketError.CLAIM_ONCE_DONE)
+        }
 
         var deliveredTotal = 0
         var leftBehind = false
@@ -903,7 +917,8 @@ object PointMarketService {
                     deliverClaimItems(server, player, entry, remaining)
                 }
                 if (delivered > 0) {
-                    state.recordClaim(shop.id, player.uuid, period, entry.entryId, delivered, now)
+                    // once = 一次性店：这条记录永不过期、也不参与"一年未动"清理（新手礼包不能一年后重领）
+                    state.recordClaim(shop.id, player.uuid, period, entry.entryId, delivered, now, once = periodMs <= 0L)
                     deliveredTotal += delivered
                     if (kind == ShopEntry.KIND_ITEM) claimedItems += ClaimedItem(entry.entryId, delivered)
                     // 交易账本留痕：领取（**不是卖出**）。只记实际交付的数量；

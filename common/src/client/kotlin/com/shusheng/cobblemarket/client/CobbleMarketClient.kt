@@ -3,6 +3,7 @@ package com.shusheng.cobblemarket.client
 import com.shusheng.cobblemarket.currency.CustomShopMode
 import com.shusheng.cobblemarket.currency.MarketCurrency
 import com.shusheng.cobblemarket.network.ClaimCustomShopResultPayload
+import com.shusheng.cobblemarket.network.PlayerFacePayload
 import com.shusheng.cobblemarket.network.CustomShopClaimStatusPayload
 import com.shusheng.cobblemarket.network.CustomShopCooldownStatusPayload
 import com.shusheng.cobblemarket.network.ShopCardDiscountPayload
@@ -14,7 +15,10 @@ import com.shusheng.cobblemarket.screen.PointsCodeScreen
 import com.shusheng.cobblemarket.screen.PointsRecordScreen
 import com.shusheng.cobblemarket.screen.PlayerOverviewScreen
 import com.shusheng.cobblemarket.screen.PhotoConfirmScreen
+import com.shusheng.cobblemarket.screen.PhotoEditScreen
+import com.shusheng.cobblemarket.screen.PhotoGalleryScreen
 import com.shusheng.cobblemarket.screen.IdCardScreen
+import com.shusheng.cobblemarket.screen.TeleportScreen
 import com.shusheng.cobblemarket.permission.PermissionSnapshotPayload
 import com.shusheng.cobblemarket.CobbleMarket
 import com.shusheng.cobblemarket.network.AuctionDurationsPayload
@@ -25,6 +29,7 @@ import com.shusheng.cobblemarket.network.ItemCelebrationPayload
 import com.shusheng.cobblemarket.network.PokemonCelebrationPayload
 import com.shusheng.cobblemarket.network.MarketStatePayload
 import com.shusheng.cobblemarket.network.PhotoDataPayload
+import com.shusheng.cobblemarket.network.PhotoTipsPayload
 import com.shusheng.cobblemarket.network.PayQrImagePayload
 import com.shusheng.cobblemarket.network.PointCodesCreatedPayload
 import com.shusheng.cobblemarket.network.PointCodesPayload
@@ -40,6 +45,13 @@ import com.shusheng.cobblemarket.network.PointRecordsPayload
 import com.shusheng.cobblemarket.network.PointsConfigPayload
 import com.shusheng.cobblemarket.network.PointsShopInfoPayload
 import com.shusheng.cobblemarket.network.PointsStatusPayload
+import com.shusheng.cobblemarket.network.TeleportApplicationsPayload
+import com.shusheng.cobblemarket.network.TeleportDataPayload
+import com.shusheng.cobblemarket.network.GachaLabelsPayload
+import com.shusheng.cobblemarket.network.GachaRollResultPayload
+import com.shusheng.cobblemarket.network.GachaTiersPayload
+import com.shusheng.cobblemarket.network.TeleportIconPayload
+import com.shusheng.cobblemarket.network.TeleportSaveResultPayload
 import com.shusheng.cobblemarket.network.PendingReturnsPayload
 import com.shusheng.cobblemarket.network.MarketNoticePayload
 import com.shusheng.cobblemarket.network.PeekActivePayload
@@ -104,6 +116,8 @@ import com.shusheng.cobblemarket.screen.BuyOrderScreen
 import com.shusheng.cobblemarket.screen.HistoryScreen
 import com.shusheng.cobblemarket.screen.DepositScreen
 import com.shusheng.cobblemarket.screen.FinanceConfigScreen
+import com.shusheng.cobblemarket.screen.GachaShopScreen
+import com.shusheng.cobblemarket.screen.GachaTierAdminScreen
 import com.shusheng.cobblemarket.screen.GatedFormScreen
 import com.shusheng.cobblemarket.screen.PurpleCardApplyConditionsScreen
 import com.shusheng.cobblemarket.screen.PurpleCardApplyScreen
@@ -298,6 +312,8 @@ object CobbleMarketClient {
             )
         )
         onClientTick { client ->
+            // 进服后把自己的脸上报给服务端脸档案（离线玩家头像的来源，2026-11-30）
+            PlayerFaceReporter.tick(client)
             // 「有新版本可用」：查到结果后，等玩家第一次打开市场界面时说一次（每个世界一次）
             UpdateNotice.tick(client)
             // 成交铃声定时（落槌后 0.4 秒）
@@ -374,17 +390,35 @@ object CobbleMarketClient {
             while (peekExitKey.wasPressed()) {
                 if (PeekHud.active) sendToServer(StopPeekPayload())
             }
+            // 监视 HUD 按钮排（1.4.0）：按住 Alt 解锁光标才能点击；松开恢复锁定
+            PeekHud.tickAlt(client)
             // 断线 / 换世界：连接断了不会再有 false 包，本地自己清掉状态
             if (client.player == null || client.world == null) {
                 PeekHud.active = false
                 // 聊天照片的动态纹理跟着连接走：断开时释放，避免反复换服一直漏显存
                 ChatObjectPreview.resetPhotos()
+                // 累计打赏是按服务器的账本：换服后旧数据只会张冠李戴
+                PhotoTipTotals.reset()
+                // 署名头颅的皮肤解析结果跟着连接走
+                SignedHeadItems.reset()
+                // 位置传送：待打开请求 / 快照与图标动态纹理 / 客户端冷却都跟着连接走
+                TeleportUi.cancel()
+                TeleportDataCache.reset()
+                TeleportIconTextures.reset()
+                // 抽奖店奖池：换服后旧店的档位不能串过去
+                GachaTierCache.clear()
             }
             val ePressed = InputUtil.isKeyPressed(client.window.handle, GLFW.GLFW_KEY_E)
             if (ePressed && !wasEPressed) {
                 val screen = client.currentScreen
                 val inputFocused = screen?.focused is TextFieldWidget
                 if (!inputFocused && isMarketScreen(screen)) {
+                    // 抽奖滚动动画播完前**按 E 不许关闭**（2026-11-30 用户拍板，见 GachaShopScreen.isSpinActive）：
+                    // 否则界面提前关掉、客户端不发确认包，奖品会落进待领取
+                    if (screen is GachaShopScreen && screen.isSpinActive()) {
+                        wasEPressed = ePressed
+                        return@onClientTick
+                    }
                     // ⚠ 「叠在别的界面上」的界面（形态说明）按 E 要**回它的上层**，不能回游戏 ——
                     //   服主是**在编辑窗配到一半**时点进来看说明的，回游戏等于把那一窗草稿丢了。
                     //   其余界面 null = 照旧回游戏。
@@ -404,6 +438,10 @@ object CobbleMarketClient {
             CloseAnimation.onTick(client)
             // 拍照流程：相机按钮点下后等界面收起 → 等世界画两帧 → 截屏 → 打开确认界面
             PhotoCapture.tick(client)
+            // 相册：点相册按钮后等快速功能界面收起，再打开相册
+            PhotoGalleryUi.tick(client)
+            // 位置传送：点 X 界面左侧按钮后等快速功能界面收起，再打开传送界面
+            TeleportUi.tick(client)
             // 余额 HUD 兜底刷新：2 秒一次（覆盖 bank/指令/其它 mod 等外部余额变化；
             // 市场交易仍走响应即时刷新；负载每人每分钟 30 次轻量查询，可忽略）
             if (ClientConfig.balanceHudMode != BalanceHudMode.OFF && client.player != null &&
@@ -495,10 +533,11 @@ object CobbleMarketClient {
             }
         }
 
-        // 监视状态（S2C）：驱动 HUD 的「按 X 退出监视」提示；开始 / 结束 / 重进后的崩溃恢复都会推
+        // 监视状态（S2C）：驱动 HUD 的「按 X 退出监视」提示；开始 / 结束 / 重进后的崩溃恢复都会推。
+        // targetUuid 供 HUD 的「附身」按钮准确指向会话目标
         registerS2C(PeekActivePayload.ID, PeekActivePayload.CODEC) { payload ->
             MinecraftClient.getInstance().execute {
-                PeekHud.active = payload.active
+                PeekHud.updateFromServer(payload.active, payload.targetUuid)
             }
         }
 
@@ -800,6 +839,8 @@ object CobbleMarketClient {
                     is AdminItemScreen -> screen.onMarketResult(payload)
                     is AdminBanScreen -> screen.onResult(payload)
                     is AdminFinanceScreen -> screen.onResult(payload)
+                    // 奖池管理：保存失败（如档位超上限）要把原因说出来，别只剩一声失败音（2026-11-29）
+                    is GachaTierAdminScreen -> screen.onResult(payload)
                     is AuctionScreen -> screen.onMarketResult(payload)
                     is AuctionCreateScreen -> screen.onMarketResult(payload)
                     is AdminAuctionScreen -> screen.onMarketResult(payload)
@@ -810,6 +851,7 @@ object CobbleMarketClient {
                     // 快速展示：回包到了才关界面（展示专属音效的判定靠"回包时界面还开着"）
                     is QuickShowcaseScreen -> screen.onMarketResult(payload)
                     // 照片确认：成功绿字并关闭，失败红字并留在界面里重试（见 PhotoConfirmScreen）
+                    // 相册模式打开的照片也走这里（发送来自同一个确认界面）
                     is PhotoConfirmScreen -> screen.onMarketResult(payload)
                     // 下单被拒（订单数达上限等）要在充值界面里说一声：只发聊天栏 + 一声失败音会被漏看
                     is PointsRechargeScreen -> screen.onMarketResult(payload)
@@ -818,6 +860,9 @@ object CobbleMarketClient {
                     is CustomShopAdminScreen -> screen.onResult(payload)
                     // 借款被拒也走结果包（失败音效挂在它上面）—— 见 LoanScreen.onMarketResult
                     is LoanScreen -> screen.onMarketResult(payload)
+                    // 聊天照片打赏：只在打赏请求在飞时接这个结果包（别吞掉别的结果）
+                    is net.minecraft.client.gui.screen.ChatScreen ->
+                        if (ChatPhotoTip.isPending()) ChatPhotoTip.onResult(payload) else Unit
                     // ID 卡展示是「发完包立刻关界面」⇒ 失败时没有界面接结果，红字要自己补
                     //（成功有展示专属音效、不需要文字；失败原本只剩 fail 音，2026-10-17 用户报）
                     else -> if (!payload.success && idCardSharePending) {
@@ -899,6 +944,8 @@ object CobbleMarketClient {
                 MarketStateCache.buyOrderItemEnabled = payload.buyOrderItemEnabled
                 MarketStateCache.hoverStatsChart = payload.hoverStatsChart
                 MarketStateCache.photoEnabled = payload.photoEnabled
+                MarketStateCache.photoCaptureEnabled = payload.photoCaptureEnabled
+                MarketStateCache.teleportEnabled = payload.teleportEnabled
                 // 管理面板打开时同步开关按钮图标（登录补发 / 他人命令切换都能跟上）；
                 // 开关按钮 2026-09-12 从入口界面移到了管理面板
                 (MinecraftClient.getInstance().currentScreen as? AdminScreen)?.updateMarketSwitchIcon()
@@ -970,24 +1017,45 @@ object CobbleMarketClient {
         registerS2C(OpenCustomShopPayload.ID, OpenCustomShopPayload.CODEC) { payload ->
             MinecraftClient.getInstance().execute {
                 val client = MinecraftClient.getInstance()
+                val mode = CustomShopMode.fromRequest(payload.shopMode) ?: CustomShopMode.NORMAL
                 val current = client.currentScreen
+                // 同一商店重复收到（右键事件在双端平台可能触发两次）不重建界面
                 if (current is PointsMarketScreen && current.shopId == payload.shopId) return@execute
+                if (current is GachaShopScreen && current.shopId == payload.shopId) return@execute
                 // 打开音效与按 K 打开市场同档（右键 NPC 打开商店此前是静默的，用户 2026-10-23 报）
                 playEntrySound()
                 // 换店：旧的领取 / 冷却状态不能串到新店（服务端随后会推新店的）
                 CustomShopClaimCache.clear()
                 CustomShopCooldownCache.clear()
-                client.setScreen(
-                    PointsMarketScreen(
-                        payload.shopId, payload.shopName, payload.shopType, payload.returnToAdmin,
-                        // 包里的值认不出 → 落 RP（服务端才是最终判据，界面只决定显示）
-                        MarketCurrency.fromRequest(payload.shopCurrency) ?: MarketCurrency.POINTS,
-                        CustomShopMode.fromRequest(payload.shopMode) ?: CustomShopMode.NORMAL,
-                        payload.claimHours,
-                        payload.cooldownHours,
-                        payload.itemCooldownHours
+                if (mode == CustomShopMode.GACHA) {
+                    // 抽奖店：专属界面（同一背景，滚动抽奖带），不显示购买网格 / 精灵物品 tab
+                    client.setScreen(
+                        GachaShopScreen(
+                            payload.shopId, payload.shopName, payload.returnToAdmin,
+                            MarketCurrency.fromRequest(payload.shopCurrency) ?: MarketCurrency.POINTS,
+                            payload.gachaPrice,
+                            // 空闲展示带（服务端按奖池规则采样；空 = 奖池没配 / 采样失败）
+                            payload.displayBand,
+                            // 本店是否提供十连（false = 只画「抽一次」；服务端 roll 才是最终判据）
+                            payload.allowTenPull,
+                            // 各档位颜色 + 权重（顶部概率一览行，2026-11-30）
+                            payload.gachaTierColors,
+                            payload.gachaTierWeights
+                        )
                     )
-                )
+                } else {
+                    client.setScreen(
+                        PointsMarketScreen(
+                            payload.shopId, payload.shopName, payload.shopType, payload.returnToAdmin,
+                            // 包里的值认不出 → 落 RP（服务端才是最终判据，界面只决定显示）
+                            MarketCurrency.fromRequest(payload.shopCurrency) ?: MarketCurrency.POINTS,
+                            mode,
+                            payload.claimHours,
+                            payload.cooldownHours,
+                            payload.itemCooldownHours
+                        )
+                    )
+                }
             }
         }
 
@@ -1086,6 +1154,54 @@ object CobbleMarketClient {
             }
         }
 
+        // 位置传送（2026-11-27）：全量快照（tab/条目，条目自带冷却）。
+        // revision 在缓存里去旧；传送界面每帧读缓存，到了就重画，不用额外通知
+        registerS2C(TeleportDataPayload.ID, TeleportDataPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute {
+                TeleportDataCache.accept(payload)
+            }
+        }
+
+        // 位置传送按钮图标（服务端读的字节 → 本地动态纹理）；**空数组 = 读不出来**（回退默认图标）
+        registerS2C(TeleportIconPayload.ID, TeleportIconPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute {
+                TeleportIconTextures.accept(payload.fileName, payload.bytes)
+            }
+        }
+
+        // 抽奖店奖池（档位 / 禁止名单）：权限者打开档位管理界面时下发（SNBT 字符串解析进缓存）
+        registerS2C(GachaTiersPayload.ID, GachaTiersPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute {
+                GachaTierCache.accept(payload)
+            }
+        }
+        // 全服物种标签候选（档位编辑的标签按钮展开用）
+        registerS2C(GachaLabelsPayload.ID, GachaLabelsPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute {
+                GachaTierCache.acceptLabels(payload)
+            }
+        }
+        // 抽奖结果（单抽 / 十连）：回执给当前打开的抽奖店界面（结果窗）
+        registerS2C(GachaRollResultPayload.ID, GachaRollResultPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute {
+                (MinecraftClient.getInstance().currentScreen as? GachaShopScreen)?.onRollResult(payload)
+            }
+        }
+
+        // 位置传送保存结果（编辑/添加/新建分类/申请）：成功关弹窗 + 成功音；失败保持弹窗
+        registerS2C(TeleportSaveResultPayload.ID, TeleportSaveResultPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute {
+                (MinecraftClient.getInstance().currentScreen as? TeleportScreen)?.onSaveResult(payload)
+            }
+        }
+
+        // 位置传送待审核申请（**只发给权限者**）：申请列表弹窗每帧读缓存
+        registerS2C(TeleportApplicationsPayload.ID, TeleportApplicationsPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute {
+                TeleportDataCache.acceptApplications(payload)
+            }
+        }
+
         // 管理端订单列表（仅 OP 会收到）：订单界面自己管 tab；管理面板只借它数一下
         // 「有几笔待确认」来点入口红点 —— 两份列表共用同一个包，靠 includeFinished 区分
         registerS2C(PointOrdersPayload.ID, PointOrdersPayload.CODEC) { payload ->
@@ -1131,13 +1247,21 @@ object CobbleMarketClient {
             MinecraftClient.getInstance().execute { ChatObjectPreview.onPhotoData(payload) }
         }
 
+        // 相册详情：这张照片的累计打赏（按内容哈希查，见 PhotoTipTotals）
+        registerS2C(PhotoTipsPayload.ID, PhotoTipsPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute { PhotoTipTotals.onData(payload) }
+        }
+
         // 上线待办概况（登录时服务端推一次）：有东西要领就安排一声「离线收益」提示音，
         // 延迟 2 秒等世界加载完（到点由下面的 tick 检查播，一次上线只响一次）
         registerS2C(PendingReturnsPayload.ID, PendingReturnsPayload.CODEC) { payload ->
             MinecraftClient.getInstance().execute {
                 MarketStateCache.pendingReturns = payload.count
-                MarketStateCache.offlineRewardAt =
-                    if (payload.count > 0 || payload.hasBalance) System.currentTimeMillis() + 2_000 else 0L
+                // 静默刷新（抽奖中间态等）只更新红点，不安排「离线收益」提示音
+                if (!payload.silent) {
+                    MarketStateCache.offlineRewardAt =
+                        if (payload.count > 0 || payload.hasBalance) System.currentTimeMillis() + 2_000 else 0L
+                }
             }
         }
 
@@ -1290,6 +1414,14 @@ object CobbleMarketClient {
             }
         }
 
+        // 玩家脸档案（2026-11-30）：服务端回给「按需请求」的脸（8×8 PNG；空 = 没档案）
+        registerS2C(PlayerFacePayload.ID, PlayerFacePayload.CODEC) { payload ->
+            val client = MinecraftClient.getInstance()
+            client.execute {
+                PlayerFaceCache.onFace(payload.uuid, payload.face)
+            }
+        }
+
         registerS2C(PokemonPriceLimitDataPayload.ID, PokemonPriceLimitDataPayload.CODEC) { payload ->
             val client = MinecraftClient.getInstance()
             client.execute {
@@ -1388,6 +1520,27 @@ fun playFailSound() {
 }
 
 /**
+ * 照片编辑器彩蛋：置灰下一页箭头的成功音效（音量按连点次数阶梯增大：0.4 → 0.7 → 1.0）。
+ *
+ * 素材与 [CobbleMarketClient.playResultSound] 的成功音相同，但那边写死 0.5 反馈档，
+ * 这里要的是「越点越响」，所以单独给一个入口。
+ */
+fun playSecretClickSound(step: Int) {
+    val volume = when (step) {
+        1 -> 0.4f
+        2 -> 0.7f
+        else -> 1.0f
+    }
+    MinecraftClient.getInstance().soundManager.play(
+        PositionedSoundInstance.master(
+            SoundEvent.of(Identifier.of("cobblemarket", "result_success")),
+            1.0f,
+            volume
+        )
+    )
+}
+
+/**
  * 「旧素材」音效（在剪映里增强过的那批）：走服务端通道时用 0.5 档，
  * 与客户端本地直接播的 [playResultSound] / [playFailSound] / [playEntrySound] 保持同档 ——
  * 同一枚素材（success.ogg / fail.ogg）两条通道两个音量会明显听出响度差。
@@ -1444,6 +1597,23 @@ fun playButtonClickSound() {
         PositionedSoundInstance.master(
             SoundEvent.of(Identifier.of("cobblemarket", "button_click")),
             1.0f
+        )
+    )
+}
+
+/**
+ * **抽奖滚动带滴答音**（2026-11-29）：格子从中央指针下划过时播放 —— 速度越快越密、
+ * 减速时自然拉稀、停格即停（CSGO 开箱那种「滴答」）。
+ *
+ * 复用按钮点击音素材，但**音量再轻一档**（0.15）：高速阶段一秒可能响十几次，
+ * 用按钮那档 0.25 会盖过界面音、很吵。频率由调用方（GachaShopScreen 的 tick）按缓动进度控制。
+ */
+fun playSpinTickSound() {
+    MinecraftClient.getInstance().soundManager.play(
+        PositionedSoundInstance.master(
+            SoundEvent.of(Identifier.of("cobblemarket", "button_click")),
+            1.0f,
+            0.15f
         )
     )
 }
@@ -1641,6 +1811,10 @@ fun renderBalanceHud(context: net.minecraft.client.gui.DrawContext, onTop: Boole
     //（新增本模组界面记得补进 isMarketScreen，否则那个界面看不到余额 HUD）。
     // ⚠ 位置编辑界面本身也在白名单里，所以它天然走「顶层画、HUD 层跳过」，不会重影
     val screen = client.currentScreen
+    // 快速功能界面（按 X，QuickShowcaseScreen）：余额 HUD 一律不画（2026-11-27 用户要求）。
+    // 它留在 isMarketScreen 白名单里（E 键关闭 / 自定义光标靠那份名单），所以这里单独排除：
+    // 顶层那份因此跳过，HUD 层本来就被 marketScreen 跳过 ⇒ 两条路径都隐藏
+    if (screen is QuickShowcaseScreen) return
     val marketScreen = screen != null && isMarketScreen(screen)
     // 「淡淡透出来」只对**原版界面**（背包 / ESC 菜单 / 设置 / 聊天）生效 ——
     // 其他模组的界面（Cobblemon PC、JEI 等）不显示，这是用户 2026-09-23 定的范围
@@ -1843,7 +2017,8 @@ private fun hudBalanceRaw(client: MinecraftClient): Long {
 }
 
 internal fun isMarketScreen(s: net.minecraft.client.gui.screen.Screen?): Boolean =
-    s is QuickShowcaseScreen || s is PhotoConfirmScreen ||
+    s is QuickShowcaseScreen || s is PhotoConfirmScreen || s is PhotoEditScreen ||
+        s is PhotoGalleryScreen ||
         s is MarketScreen || s is SellSelectScreen || s is HistoryScreen || s is MarketEntryScreen ||
         s is ItemMarketScreen || s is ItemSellScreen || s is ItemReturnScreen || s is PokemonReturnScreen ||
         s is BuyConfirmScreen || s is AdminScreen || s is PermissionScreen || s is AdminPokemonScreen || s is AdminItemScreen || s is AdminBanScreen ||
@@ -1857,4 +2032,5 @@ internal fun isMarketScreen(s: net.minecraft.client.gui.screen.Screen?): Boolean
         s is PointsConfigScreen || s is AdminPointOrdersScreen || s is PointsCodeScreen || s is PointsRecordScreen ||
         s is CustomShopAdminScreen ||
         s is GatedFormScreen ||
-        s is PlayerOverviewScreen || s is IdCardScreen
+        s is PlayerOverviewScreen || s is IdCardScreen || s is TeleportScreen ||
+        s is GachaShopScreen || s is GachaTierAdminScreen

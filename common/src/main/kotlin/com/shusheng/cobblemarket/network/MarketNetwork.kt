@@ -321,6 +321,13 @@ data class MarketStatePayload(
      * 「发送到聊天」按钮置灰（点击红字 + 失败音）；玩家仍可拍照 / 预览。
      */
     val photoEnabled: Boolean = true,
+    /**
+     * **拍照 / 相册总开关**（2026-11-29，服主配置，默认开）：关闭时快速功能界面隐藏
+     * 相机 + 相册两个按钮；服务端拒绝照片上传。
+     */
+    val photoCaptureEnabled: Boolean = true,
+    /** **位置传送开关**（2026-11-29，服主配置，默认开）：关闭时快速功能界面隐藏传送按钮。 */
+    val teleportEnabled: Boolean = true,
 ) : CustomPayload {
     override fun getId() = ID
     companion object {
@@ -338,11 +345,13 @@ data class MarketStatePayload(
                 b.writeBoolean(p.buyOrderItemEnabled)
                 b.writeBoolean(p.hoverStatsChart)
                 b.writeBoolean(p.photoEnabled)
+                b.writeBoolean(p.photoCaptureEnabled)
+                b.writeBoolean(p.teleportEnabled)
             },
             { b -> MarketStatePayload(
                 b.readBoolean(), b.readBoolean(), b.readBoolean(), b.readBoolean(), b.readBoolean(),
                 b.readBoolean(), b.readBoolean(), b.readBoolean(), b.readBoolean(), b.readBoolean(),
-                b.readBoolean()
+                b.readBoolean(), b.readBoolean(), b.readBoolean()
             ) }
         )
     }
@@ -361,6 +370,8 @@ fun marketStatePayload(): MarketStatePayload = MarketStatePayload(
     buyOrderItemEnabled = com.shusheng.cobblemarket.config.CobbleMarketConfig.buyOrderItemEnabled,
     hoverStatsChart = com.shusheng.cobblemarket.config.CobbleMarketConfig.hoverStatsChart,
     photoEnabled = com.shusheng.cobblemarket.config.CobbleMarketConfig.photoEnabled,
+    photoCaptureEnabled = com.shusheng.cobblemarket.config.CobbleMarketConfig.photoCaptureEnabled,
+    teleportEnabled = com.shusheng.cobblemarket.config.CobbleMarketConfig.teleportEnabled,
 )
 
 // ── S2C: 待领取概况（登录时推一次） ──
@@ -369,23 +380,39 @@ fun marketStatePayload(): MarketStatePayload = MarketStatePayload(
  *  「离线收益」提示音——玩家刚上线还没打开市场，这时提醒才有意义；等他开了市场界面，
  *  界面上本来就有「收款」「待领取」按钮和红点，再响就是多余。
  *  一次上线只提示一次（客户端用时间戳调度，见 MarketStateCache.offlineRewardAt）。 */
-data class PendingReturnsPayload(val count: Int, val hasBalance: Boolean) : CustomPayload {
+data class PendingReturnsPayload(
+    val count: Int,
+    val hasBalance: Boolean,
+    /**
+     * **静默刷新**（只更新红点数字，不触发「离线收益」提示音的调度）。
+     * 抽奖结算时奖品会临时进待领取、动画结束才发放 —— 那种中间态刷新不该响上线提示音
+     * （2026-11-29 用户报「抽奖动画里多了个待领取提示音」）。末尾追加 + 默认 false。
+     */
+    val silent: Boolean = false
+) : CustomPayload {
     override fun getId() = ID
     companion object {
         val ID = CustomPayload.Id<PendingReturnsPayload>(CobbleMarket.id("pending_returns"))
         val CODEC: PacketCodec<PacketByteBuf, PendingReturnsPayload> = PacketCodec.of(
-            { p, b -> b.writeInt(p.count); b.writeBoolean(p.hasBalance) },
-            { b -> PendingReturnsPayload(b.readInt(), b.readBoolean()) }
+            { p, b -> b.writeInt(p.count); b.writeBoolean(p.hasBalance); b.writeBoolean(p.silent) },
+            { b -> PendingReturnsPayload(b.readInt(), b.readBoolean(), b.readBoolean()) }
         )
     }
 }
 
-/** 推一次上线待办概况（登录时调用；待领取 = 精灵 + 物品合计，hasBalance = 待领余额是否有钱） */
-fun sendPendingReturns(player: ServerPlayerEntity, server: net.minecraft.server.MinecraftServer) {
+/**
+ * 推一次上线待办概况（待领取 = 精灵 + 物品合计，hasBalance = 待领余额是否有钱）。
+ * [silent] = 只刷新红点、不安排「离线收益」提示音（抽奖等中间态刷新用）。
+ */
+fun sendPendingReturns(
+    player: ServerPlayerEntity,
+    server: net.minecraft.server.MinecraftServer,
+    silent: Boolean = false,
+) {
     val state = MarketState.get(server)
     val count = state.getPendingReturns(player.uuid).size +
         ItemMarketState.get(server).getPendingReturns(player.uuid).size
-    sendToPlayer(player, PendingReturnsPayload(count, state.getPendingBalance(player.uuid) > 0))
+    sendToPlayer(player, PendingReturnsPayload(count, state.getPendingBalance(player.uuid) > 0, silent))
 }
 
 // ── C2S: OP 在入口界面切换市场总开关 ──
@@ -1307,7 +1334,9 @@ data class RequestHistoryPayload(val all: Boolean) : CustomPayload {
  */
 data class RequestShopHistoryPayload(
     val shopId: String,
-    val claim: Boolean
+    val claim: Boolean,
+    /** 抽奖店的记录（2026-11-28）—— 与 [claim] 互斥，都 false = 出售记录 */
+    val gacha: Boolean = false
 ) : CustomPayload {
     override fun getId() = ID
 
@@ -1317,8 +1346,10 @@ data class RequestShopHistoryPayload(
             { p, b ->
                 b.writeString(p.shopId, 64)
                 b.writeBoolean(p.claim)
+                // ⚠ 追加在**末尾**（payload 顺序铁律）
+                b.writeBoolean(p.gacha)
             },
-            { b -> RequestShopHistoryPayload(b.readString(64), b.readBoolean()) }
+            { b -> RequestShopHistoryPayload(b.readString(64), b.readBoolean(), b.readBoolean()) }
         )
     }
 }
@@ -3819,11 +3850,21 @@ object MarketNetwork {
                 // 界面内最多展示 500 条（滚动浏览），更早记录见 config/cobblemarket/history/ CSV 日志
                 val entries = records.take(500).map { r ->
                     // BUY 判定：新记录按 UUID；旧格式 CSV 行（占位 UUID）回退名字（服务器上名字唯一）
-                    val t = if (r.type == com.shusheng.cobblemarket.event.TransactionType.PURCHASE &&
-                        (r.buyerUuid == player.uuid ||
-                            (r.buyerUuid == null && r.buyerName == player.name.string) ||
-                            (r.sellerUuid == com.shusheng.cobblemarket.event.LEGACY_RECORD_UUID && r.buyerName == player.name.string))
-                    ) "BUY" else r.type.name
+                    // 视角映射（与 BUY 同一套思路）：
+                    // - PURCHASE 且请求者是买家 → "BUY"（行尾画「卖家 →」）
+                    // - TIP 且请求者是**打赏者**（buyer）→ "TIP_SENT"（行尾画「→ 被打赏者」）
+                    // - TIP 且请求者是**被打赏者**（seller）→ "TIP"（行尾画「打赏者 →」）
+                    val isBuyer = r.buyerUuid == player.uuid ||
+                        (r.buyerUuid == null && r.buyerName == player.name.string) ||
+                        (r.sellerUuid == com.shusheng.cobblemarket.event.LEGACY_RECORD_UUID &&
+                            r.buyerName == player.name.string)
+                    val t = when {
+                        r.type == com.shusheng.cobblemarket.event.TransactionType.PURCHASE && isBuyer ->
+                            "BUY"
+                        r.type == com.shusheng.cobblemarket.event.TransactionType.TIP && isBuyer ->
+                            "TIP_SENT"
+                        else -> r.type.name
+                    }
                     HistoryEntry(
                         t, r.category.name, r.species, r.price, r.buyerName, r.sellerName, r.timestamp,
                         r.currency.name, r.primaryType,
@@ -3851,8 +3892,11 @@ object MarketNetwork {
             }
             val server = player.server
             server.execute {
-                val wanted = if (payload.claim) com.shusheng.cobblemarket.event.TransactionType.CLAIM
-                else com.shusheng.cobblemarket.event.TransactionType.PURCHASE
+                val wanted = when {
+                    payload.claim -> com.shusheng.cobblemarket.event.TransactionType.CLAIM
+                    payload.gacha -> com.shusheng.cobblemarket.event.TransactionType.GACHA
+                    else -> com.shusheng.cobblemarket.event.TransactionType.PURCHASE
+                }
                 // 数据源同全服历史：最近 14 天 CSV + 内存记录，按 shopId + 类型过滤后合并去重
                 val csvRecords = com.shusheng.cobblemarket.event.TransactionFileLogger.readRecentRecords(null, null, 14)
                     .filter { it.shopId == payload.shopId && it.type == wanted }

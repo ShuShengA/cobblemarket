@@ -332,13 +332,15 @@ object EntryBadgeRenderer {
          */
         sampleH: Int = texSize, fullH: Int = texSize, vOffset: Int = 0,
         /** 覆盖角标大小（像素）；null = 按 [size] 走「图标三成」（默认） */
-        badgeSize: Int? = null
+        badgeSize: Int? = null,
+        /** 贴**下沿**（默认贴上沿）—— 右下角那枚 altfusion 证章用 */
+        bottomSide: Boolean = false
     ): IntArray {
         // 屏幕上的目标边长（图标三成，小图标有下限）
         val badge = badgeSize ?: badgeSizeFor(size)
         val scale = badge.toFloat() / texSize
         val bx = if (rightSide) x + size - badge - BADGE_MARGIN_X else x + BADGE_MARGIN_X
-        val by = y + BADGE_MARGIN_Y
+        val by = if (bottomSide) y + size - badge - BADGE_MARGIN_Y else y + BADGE_MARGIN_Y
         context.matrices.push()
         context.matrices.translate(bx.toFloat(), by.toFloat(), 0f)
         context.matrices.scale(scale, scale, 1f)
@@ -433,6 +435,59 @@ object EntryBadgeRenderer {
             context, ILLEGAL_BADGE_TEX, ILLEGAL_TEX_SIZE, x, y, size, rightSide = false,
             badgeSize = badgeSize
         )
+
+    // ── altfusion 融合证章角标（右下角，2026-11-30）──
+
+    /**
+     * **altfusion 模组**的融合证章贴图（`altfusion-1.0.1` 的
+     * `data/altfusion/marks/alt_fusion.json` 里 texture 字段，32×32）。
+     *
+     * ⚠ 这是**另一个模组的资源路径**，不是 API —— altfusion 升级改了路径这里就失效
+     *   （画面表现为「证章还在、角标不画了」），与锁 / 图鉴那两张 Cobblemon 内部图同性质，升级时复核。
+     */
+    private val ALT_FUSION_MARK_TEX = Identifier.of("altfusion", "textures/gui/mark/alt_fusion.png")
+    private const val ALT_FUSION_TEX_SIZE = 32
+
+    /** 服务端下发的证章纹理路径字符串（`PokemonPreview.marks` 的元素就是 `Mark.texture.toString()`） */
+    private const val ALT_FUSION_MARK_PATH = "altfusion:textures/gui/mark/alt_fusion.png"
+
+    /**
+     * 这只精灵是否带 **altfusion 融合证章**（三只同种融合而成）。
+     *
+     * 判据 = marks 里有那个纹理路径 + **客户端当前确实加载得到这张图**：
+     * 没装 altfusion 的客户端 marks 里照样有字符串（服务端按库存精灵下发），硬画会出紫黑格。
+     */
+    fun hasAltFusionMark(marks: List<String>): Boolean =
+        marks.any { it == ALT_FUSION_MARK_PATH } && altFusionTextureAvailable()
+
+    /**
+     * 同 [hasAltFusionMark]，但数据源是**逗号分隔的原始串**（拍卖 / 管理端的
+     * `entry.extraData["marks"]`）—— 免去调用方每行先 split 再判。
+     */
+    fun hasAltFusionMarkRaw(rawMarks: String): Boolean =
+        rawMarks.isNotEmpty() && rawMarks.split(",").any { it == ALT_FUSION_MARK_PATH } &&
+            altFusionTextureAvailable()
+
+    /** 客户端资源里能不能找到 altfusion 的证章图（没装该模组 = false） */
+    private fun altFusionTextureAvailable(): Boolean {
+        val client = MinecraftClient.getInstance()
+        return runCatching { client.resourceManager.getResource(ALT_FUSION_MARK_TEX).isPresent }
+            .getOrDefault(false)
+    }
+
+    /**
+     * 在精灵图标**右下角**盖 altfusion 的融合证章图标。
+     *
+     * - 与左上（锁 / 图鉴）、右上（非法）**互不冲突、不交替** —— 右下角这个位置本来空着
+     * - 出现场景与非法印章一致（市场 / 拍卖 / 求购 / 管理端 / 上架选择 / 创建拍卖 / 待领取）；
+     *   ⚠ RP 商城格子不画：那里的证章是服主给商品模板勾选的，没有"已融合精灵"实例
+     */
+    fun drawAltFusionBadge(context: DrawContext, x: Int, y: Int, size: Int) {
+        drawCornerBadge(
+            context, ALT_FUSION_MARK_TEX, ALT_FUSION_TEX_SIZE, x, y, size,
+            rightSide = true, bottomSide = true
+        )
+    }
 
     /**
      * 名字行整体占宽（文本 + 公母图标 + 体型徽章），供悬停窗面板宽度计算。
@@ -713,7 +768,12 @@ object EntryBadgeRenderer {
         // ⚠ 界面在**画悬停窗**时传它（那儿才有鼠标坐标）；不传 = 没有二级窗
         mouseX: Int = -1, mouseY: Int = -1
     ): Int {
+        // ⚠ **过滤掉本客户端加载不到的证章图**（2026-11-30，altfusion 联动同批）：
+        //   marks 由服务端下发纹理路径 —— 灵感的证章来自本客户端没装的模组时（如服务端装了
+        //   altfusion、客户端没装），直接 blitk 会画成**紫黑格**。不画它，悬停窗与「不装无影响」口径一致。
+        val client = MinecraftClient.getInstance()
         val textures = marks.mapNotNull { Identifier.tryParse(it) }
+            .filter { runCatching { client.resourceManager.getResource(it).isPresent }.getOrDefault(false) }
         if (textures.isEmpty()) return 0
         // 一行放几个**跟着可用宽走**（见 [marksPerRow]）—— 能放几个放几个，放不下的进「+N」
         val perRow = marksPerRow(availableWidth)

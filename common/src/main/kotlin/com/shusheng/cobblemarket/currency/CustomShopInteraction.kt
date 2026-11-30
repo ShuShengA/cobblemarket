@@ -43,9 +43,9 @@ object CustomShopInteraction {
         // ⚠ **有意不判市场总开关**（`CobbleMarketConfig.marketEnabled`）：停市只拦玩家市场 / 借款，
         //   NPC 商店是服主自己开的售货点 —— 用户 2026-10-24 拍板「跟随市场总开关就管得太宽了」。
         //   要关某家店就用它自己的营业开关（`shop.enabled`），别再往这里补 marketBlocked。
-        // RP 总开关关着 ⇒ **RP 计价的普通店**不可用（2026-10-23 用户报：关着还能从 NPC 商店买）
+        // RP 总开关关着 ⇒ **RP 计价的普通店 / 抽奖店**不可用（2026-10-23 用户报：关着还能从 NPC 商店买）
         // ⚠ 领取店是免费的，与 RP 总开关无关；主货币店也无关
-        if (shop.mode == CustomShopMode.NORMAL &&
+        if ((shop.mode == CustomShopMode.NORMAL || shop.mode == CustomShopMode.GACHA) &&
             shop.currency == MarketCurrency.POINTS &&
             !CobbleMarketConfig.pointsEnabled
         ) {

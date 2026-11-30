@@ -42,6 +42,7 @@ import com.shusheng.cobblemarket.client.ItemCelebrationAnimation
 import com.shusheng.cobblemarket.client.clampTooltipRows
 import com.shusheng.cobblemarket.client.currencyUnitWidth
 import com.shusheng.cobblemarket.client.drawCurrencyUnit
+import com.shusheng.cobblemarket.client.drawGridSlotPrice
 
 class ItemMarketScreen : Screen(Text.translatable("cobblemarket.item.title")) {
 
@@ -994,22 +995,13 @@ class ItemMarketScreen : Screen(Text.translatable("cobblemarket.item.title")) {
             val countText = "×${entry.count}"
             context.drawText(textRenderer, countText, x + slotSize - 2 - textRenderer.getWidth(countText), y + 3, 0xFFFFFF, false)
 
-            // 价格：金额与单位**拆开画**（物品货币时单位是物品图标，拼不进字符串）。
-            // ⚠ 截断预算先把单位那份扣掉 —— 单位是货币符号，被截掉就等于没标货币
-            // ⚠ 截断**只作用于金额**（纯数字）：RP 的单位是私用区字形、字体信息挂在 Text 样式上，
-            //   但它由 `drawCurrencyUnit` 单独画、不参与截断 —— 所以不会像 `truncateString(整串)`
-            //   那样退化成裸字符、渲染成方块（2026-09-28 用户实测报过那个方框）
+            // 价格：金额与单位拆开画（物品货币时单位是物品图标，拼不进字符串）。
+            // 截断预算 / 单位位置都在 drawGridSlotPrice 里算（管理端物品网格同一套，别各写一份）。
             // ⚠ 币种取这条挂单自己的（`entry.isPoints`）
-            val priceAmount = com.shusheng.cobblemarket.client.formatPriceShort(entry.price)
-            val priceUnitW = textRenderer.getWidth(" ") + currencyUnitWidth(textRenderer, entry.isPoints)
-            val priceShown = com.shusheng.cobblemarket.util.TextUtil.truncateString(
-                priceAmount, (slotSize - 6 - priceUnitW).coerceAtLeast(0)
-            )
-            context.drawText(textRenderer, priceShown, x + 3, y + slotSize - 10, 0xFFAA00, false)
-            drawCurrencyUnit(
-                context, textRenderer, entry.isPoints,
-                x + 3 + textRenderer.getWidth(priceShown) + textRenderer.getWidth(" "),
-                y + slotSize - 10, 0xFFAA00, shadow = false
+            drawGridSlotPrice(
+                context, textRenderer,
+                com.shusheng.cobblemarket.client.formatPriceShort(entry.price),
+                entry.isPoints, x, y, slotSize
             )
         }
 

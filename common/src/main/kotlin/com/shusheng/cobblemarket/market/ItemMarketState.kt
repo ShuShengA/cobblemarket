@@ -247,6 +247,59 @@ class ItemMarketState private constructor() : PersistentState() {
         }
     }
 
+    /**
+     * **按 id 领取**指定退回条目（抽奖奖品「展示结束后自动发放」用，2026-11-29）：
+     * 只处理 [ids] 里的条目，其余原样留在待领取；放不下的部分保留剩余数量（与 [claimReturns] 同口径）。
+     *
+     * @return 完整领取的条目数
+     */
+    fun claimReturnsByIds(player: ServerPlayerEntity, ids: Collection<UUID>): Int {
+        if (ids.isEmpty()) return 0
+        val playerReturns = pendingReturns[player.uuid] ?: return 0
+        val remaining = mutableListOf<ItemListing>()
+        var returned = 0
+        var changed = false
+        playerReturns.forEach { listing ->
+            if (listing.id !in ids) {
+                remaining.add(listing)
+                return@forEach
+            }
+            try {
+                val rebuilt = ItemStack.fromNbtOrEmpty(player.serverWorld.registryManager, listing.itemNbt)
+                if (rebuilt.isEmpty) {
+                    // 数据失效（模组被移除等）：保留记录，别吞
+                    CobbleMarket.LOGGER.warn(
+                        "Gacha claim: return listing {} for {} has invalid item data; keeping it",
+                        listing.id, player.uuid
+                    )
+                    remaining.add(listing)
+                    return@forEach
+                }
+                rebuilt.count = listing.count
+                insertIntoMain(player, rebuilt)
+                if (rebuilt.isEmpty) {
+                    returned++
+                    changed = true
+                    listings.remove(listing.id)
+                    recordReturn(player, listing)
+                } else {
+                    // 部分领取：保留剩余数量，下次再领
+                    listing.count = rebuilt.count
+                    remaining.add(listing)
+                }
+            } catch (e: Exception) {
+                CobbleMarket.LOGGER.warn(
+                    "Gacha claim: failed returning listing {} to {}: {}",
+                    listing.id, player.uuid, e.message
+                )
+                remaining.add(listing)
+            }
+        }
+        if (remaining.isEmpty()) pendingReturns.remove(player.uuid) else pendingReturns[player.uuid] = remaining
+        if (changed) markDirty()
+        return returned
+    }
+
     fun markModified() = markDirty()
 
     override fun writeNbt(nbt: NbtCompound, registryLookup: RegistryWrapper.WrapperLookup): NbtCompound {

@@ -13,11 +13,14 @@ object CustomShopClaimCache {
     private var shopId: String = ""
     private var nextResetAt: Long = 0L
     private var remaining: Map<String, Int> = emptyMap()
+    /** 一次性店（claimHours = 0，新手礼包）：领过的进度永不过期 */
+    private var claimOnce: Boolean = false
 
     fun accept(payload: CustomShopClaimStatusPayload) {
         shopId = payload.shopId
         nextResetAt = payload.nextResetAt
         remaining = payload.remaining
+        claimOnce = payload.claimOnce
     }
 
     /** 清掉旧店的状态（换店 / 重新打开时用） */
@@ -25,6 +28,7 @@ object CustomShopClaimCache {
         shopId = ""
         nextResetAt = 0L
         remaining = emptyMap()
+        claimOnce = false
     }
 
     /**
@@ -38,6 +42,13 @@ object CustomShopClaimCache {
         if (shop == shopId) remaining[entryId] ?: quota else -1
 
     fun nextResetAtOf(shop: String): Long = if (shop == shopId) nextResetAt else 0L
+
+    /**
+     * 这家店是不是**一次性店**（`claimHours = 0`）——
+     * 已领过时 [nextResetAtOf] 返回首次领取时间（> 0），界面要按「已领取」处理、
+     * **不能**当成"周期到了、补满配额"（服务端永不过期）。
+     */
+    fun claimOnceOf(shop: String): Boolean = shop == shopId && claimOnce
 
     /**
      * 这家店还有**任意**格子能领吗 ——「领取」按钮置灰的判据。

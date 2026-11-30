@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.4.0 (in development, unreleased)
+
+⚠ **Client and server must be upgraded together** (this version changes network payloads).
+
+### New Features
+
+- **Teleport**: a new Teleport panel — dimension teleports, custom teleport points (coordinates or commands), creating / renaming / deleting categories, per-point cooldowns, custom icons, player requests with owner review (unread badges on the request tabs, plus a login reminder for players with review permission), per-category dimension limits, and players can request edits to their own points
+- **Spectating HUD button row**: night vision, possess, and broadcast buttons while spectating (hold Alt to unlock the mouse)
+- **Photo editing**: brush / eraser / stickers / line / circle / ellipse / color picker / undo on the photo confirm screen; stickers include built-in stickers and creative-inventory item icons
+- **Photo tipping**: chat photos can be tipped in the primary currency or RP; tips go to transaction history and the RP audit ledger
+- **Photo credit**: photos can carry a credit; tips go to the credited player; photos that received tips can no longer drop the credit, and photos credited to someone else cannot be edited
+- **Local photo album**: save / view / edit / send / delete photos locally, with a running tip total; chat photos can be saved to the album; photos sent to chat are auto-saved to the album
+- **Playtime**: the Online Players panel and Player Overview show total playtime on this server; Player Overview can sort by playtime
+- **Gacha shop**: a third mode for custom NPC shops — tiered prize pools (all-species / all-items checklists, weights, forms, item groups, held items), single and ten draws, spin and celebration animations, shiny / alpha chances, per-tier announcements, per-tier colors (grid preview and item-count range in tier rows, and a tier-odds overview at the top of the gacha shop), draw history, prizes granted via Pending Returns
+- **Claim shops: "claim once only"**: a claim period of 0 means each player can claim only once (starter packs)
+- **altfusion fusion mark badge**: Pokémon with the `altfusion` fusion mark show the mark icon at the bottom-right corner of their icon in Pokémon lists (requires the altfusion mod)
+- **Owner kill switches**: two new server config switches, Teleport and Camera / Album (on by default)
+
+### Changes
+
+- Non-owner staff can no longer spectate the server owner
+- The player you are spectating is highlighted in green in the Online Players panel (X) — a client-side-only hint so you can tell your current target while switching
+- Capture coordinates are now stored with the photo
+- New Favorites tab in the sticker picker
+- Switch between first / third person while framing; the view is locked once the shutter is pressed
+- Owners can clear suspicious marks with `/market peekmark clearother` / `clearall`
+
+### Fixes
+
+- A chat photo hover and the photo confirm screen could occasionally blank each other's previews
+- Hovering a chat photo broadcast whose photo had been cleaned up left an empty picture frame
+- Prices in the item market / admin item grid were truncated far too short
+- While possessing a player, a far teleport by the target left the viewer with only sky
+- Using `/tp` on yourself while possessing pulled you back silently and broke the UI state
+- The Player Overview tooltip jumped up and down while moving the mouse within the same row
+
 ## 1.3.9 (released)
 
 ⚠ **Client and server must be upgraded together** (this version changes network payloads).

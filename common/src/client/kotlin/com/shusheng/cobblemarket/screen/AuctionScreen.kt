@@ -1806,6 +1806,13 @@ class AuctionScreen(
         if (entries.getOrNull(index)?.illegal == true) {
             EntryBadgeRenderer.drawIllegalBadge(context, x, y, size)
         }
+        // altfusion 融合证章角标（**右下角**）：拍卖的证章在 extraData["marks"]（逗号分隔）
+        if (entries.getOrNull(index)?.let {
+                EntryBadgeRenderer.hasAltFusionMarkRaw(it.extraData["marks"].orEmpty())
+            } == true
+        ) {
+            EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
+        }
     }
 
     // ── 行按钮 ──
@@ -2099,6 +2106,10 @@ class AuctionScreen(
             // ⚠ 只在**精灵拍卖**这一支（物品拍卖画的是物品图标，没有"这只精灵"的概念）
             if (entry.illegal) {
                 EntryBadgeRenderer.drawIllegalBadge(context, slotX, slotY, slotSize)
+            }
+            // altfusion 融合证章角标（**右下角**）
+            if (EntryBadgeRenderer.hasAltFusionMarkRaw(entry.extraData["marks"].orEmpty())) {
+                EntryBadgeRenderer.drawAltFusionBadge(context, slotX, slotY, slotSize)
             }
         } else {
             // 物品拍卖：走完整 NBT 重建，附魔光效与自定义名称才显示得出来

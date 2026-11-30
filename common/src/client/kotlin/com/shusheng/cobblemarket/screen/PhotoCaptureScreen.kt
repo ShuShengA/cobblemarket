@@ -12,6 +12,7 @@ import net.minecraft.text.Text
 import net.minecraft.util.Identifier
 import org.lwjgl.glfw.GLFW
 import org.lwjgl.opengl.GL11
+import kotlin.math.roundToInt
 
 /**
  * **取景界面**（2026-11-20 用户要求）：相机按钮点下、快速功能界面收起后进入。
@@ -44,10 +45,18 @@ class PhotoCaptureScreen : Screen(Text.literal("")) {
     /** 左键拍照后：FOV 保留到截图完成（由 PhotoCapture 恢复），不能随界面关闭立即复原 */
     private var capturing = false
 
+    /**
+     * **默认视角的档位**（进取景时的 FOV 对应哪一条线，2026-11-30 用户要求用**金色**常驻标记）：
+     * 玩家滚几格之后，仍能一眼看出「原始 / 默认」在哪。
+     */
+    private var defaultZoomLevel = ZOOM_LEVELS / 2
+
     override fun init() {
         super.init()
         val client = client ?: return
         originalFov = client.options.getFov().value
+        // 默认视角 = 进取景时的 FOV（金色常驻线）
+        originalFov?.let { defaultZoomLevel = zoomLevelFor(it) }
         // 隐藏光标并放到屏幕中心：取景时鼠标用来转视角（见 [mouseMoved]）
         val cx = client.window.width / 2.0
         val cy = client.window.height / 2.0
@@ -125,14 +134,67 @@ class PhotoCaptureScreen : Screen(Text.literal("")) {
             if (cullEnabled) RenderSystem.enableCull()
         }
 
+        // 右侧缩放指示器（2026-11-30 用户要求）：5 条短横线、上长下短，当前档高亮
+        drawZoomIndicator(context)
+
         // 操作提示：位置照监视的「按 U 退出监视」（PeekHud）—— 屏幕底部居中、物品栏上方 h-62
-        // （2026-11-20 用户实测：原先贴着屏幕底盖住了物品栏）
+        // （2026-11-20 用户实测：原先贴着屏幕底盖住了物品栏）。
+        // ⚠ 不提示切换视角的按键：那是原版本来就有的行为，不用教玩家（用户 2026-11-25）
         context.drawCenteredTextWithShadow(
             textRenderer,
             Text.translatable("cobblemarket.photo.viewfinder_hint"),
             width / 2, height - HINT_BOTTOM_OFFSET, 0xFFFFFF
         )
     }
+
+    /**
+     * **缩放指示器**（2026-11-30 用户要求，同日二次修正）：
+     * 右侧一列短横线，**每一条 = 一个真实缩放档位**（FOV [MIN_FOV]..[MAX_FOV]、每格 [ZOOM_STEP]，
+     * 共 [ZOOM_LEVELS] 条），当前 FOV 对应的那条高亮加粗；放大 → 高亮往上、缩小 → 往下。
+     *
+     * ⚠ 用户原话：给 5 条是举例，「5 条根本不够。放大/缩小的档位根本不只两个档位」——
+     *   档位**由 FOV 实际范围算出来**，不是写死 5 条；滚轮一次滚多格也按真实档位跳多条。
+     */
+    private fun drawZoomIndicator(context: DrawContext) {
+        val right = width - ZOOM_MARGIN
+        val totalH = (ZOOM_LEVELS - 1) * ZOOM_LINE_GAP
+        val top = height / 2 - totalH / 2
+        val current = currentZoomLevel()
+        for (i in 0 until ZOOM_LEVELS) {
+            // 长度从上到下渐短（放大端最长，缩小端最短）—— 渐变取整到像素
+            val t = if (ZOOM_LEVELS <= 1) 0f else i.toFloat() / (ZOOM_LEVELS - 1)
+            val len = (ZOOM_LINE_LONG + (ZOOM_LINE_SHORT - ZOOM_LINE_LONG) * t).roundToInt()
+            val y = top + i * ZOOM_LINE_GAP
+            val selected = i == current
+            val isDefault = i == defaultZoomLevel
+            // ⚠⚠ 线是 `context.fill`（吃 ARGB），而 `GOLD_COLOR`(0xFFAA00) 是**文字色**（无 alpha 位）——
+            //   直接传给它 = alpha 0、**完全透明**：金线一直在画，只是看不见
+            //   （2026-11-30 用户报「默认档位直接没有线了」「滚走时默认档位也没线条」的真因）。
+            //   金色线统一补不透明 alpha 再画。
+            val goldLine = GOLD_COLOR or 0xFF000000.toInt()
+            val color = when {
+                // **当前 + 默认重合：金色高亮加粗**（重合时该是金色而不是白色）
+                selected && isDefault -> goldLine
+                // 当前缩放（非默认档）：白色加粗
+                selected -> 0xFFFFFFFF.toInt()
+                // **默认视角：金色常驻**（滚走了也一直看得到自己从哪来的）
+                isDefault -> goldLine
+                else -> 0x66FFFFFF
+            }
+            val h = if (selected) 2 else 1
+            context.fill(right - len, y, right, y + h, color)
+        }
+    }
+
+    /** 当前 FOV 落在第几档（0 = 最放大 = FOV 最小 = 最上面、[ZOOM_LEVELS] - 1 = 最缩小） */
+    private fun currentZoomLevel(): Int {
+        val fov = client?.options?.getFov()?.value ?: (MIN_FOV + MAX_FOV) / 2
+        return zoomLevelFor(fov)
+    }
+
+    /** 把任意 FOV 换算成档位下标（最近档位取整：原 FOV 不一定是 ZOOM_STEP 的整数倍） */
+    private fun zoomLevelFor(fov: Int): Int =
+        ((fov - MIN_FOV).coerceIn(0, MAX_FOV - MIN_FOV) + ZOOM_STEP / 2) / ZOOM_STEP
 
     /**
      * 画一个角的角标。负缩放把源图（左下角方向）镜像到对应方向；
@@ -199,7 +261,28 @@ class PhotoCaptureScreen : Screen(Text.literal("")) {
         }
     }
 
-    /** 滚轮 = 缩放视角（原点在玩家设置，退出时恢复；向上滚放大） */
+    /**
+     * 取景时允许切换第一 / 第三人称（F5 或玩家改绑的键）。
+     * 界面打开时原版 `handleInputEvents` 不处理按键绑定，这里照它的逻辑手动切一遍；
+     * 第三人称拍完照不用再退出取景（2026-11-24 用户要求）。
+     */
+    override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
+        val client = client ?: return super.keyPressed(keyCode, scanCode, modifiers)
+        if (client.options.togglePerspectiveKey.matchesKey(keyCode, scanCode)) {
+            val old = client.options.perspective
+            client.options.perspective = client.options.perspective.next()
+            if (old.isFirstPerson != client.options.perspective.isFirstPerson) {
+                client.gameRenderer.onCameraEntitySet(
+                    if (client.options.perspective.isFirstPerson) client.cameraEntity else null
+                )
+            }
+            client.worldRenderer.scheduleTerrainUpdate()
+            return true
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers)
+    }
+
+    /** 滚轮 = 缩放视角（原点在玩家设置，退出时恢复；向上滚放大）；右侧指示器按真实 FOV 同步 */
     override fun mouseScrolled(
         mouseX: Double, mouseY: Double,
         horizontalAmount: Double, verticalAmount: Double,
@@ -208,6 +291,7 @@ class PhotoCaptureScreen : Screen(Text.literal("")) {
         fovOption.setValue(
             (fovOption.value - verticalAmount.toInt() * ZOOM_STEP).coerceIn(MIN_FOV, MAX_FOV)
         )
+        // 指示器不再维护独立状态：直接按 FOV 现算（滚多格就跳多条，到顶 / 到底自然停住）
         return true
     }
 
@@ -221,7 +305,7 @@ class PhotoCaptureScreen : Screen(Text.literal("")) {
                 capturing = true
                 PhotoCapture.pendingFovRestore = originalFov
                 PhotoCapture.pendingHudRestore = originalHudHidden
-                PhotoCapture.armCapture()
+                client?.let { PhotoCapture.armCapture(it) }
                 close()
             }
             1 -> close()   // 右键 = 退出
@@ -286,5 +370,19 @@ class PhotoCaptureScreen : Screen(Text.literal("")) {
         /** 取景缩放的 FOV 范围（与原版设置范围一致） */
         private const val MIN_FOV = 30
         private const val MAX_FOV = 110
+
+        // ── 右侧缩放指示器（2026-11-30 用户要求）──
+        /**
+         * 档位数量 = **真实缩放档位数**（FOV 范围 / 每格步长 + 1，当前 = 17 条），
+         * 不是写死的固定条数（5 条只是用户当初的举例）。
+         */
+        private const val ZOOM_LEVELS = (MAX_FOV - MIN_FOV) / ZOOM_STEP + 1
+        /** 最上面那条（放大端）的长度 / 最下面那条（缩小端）的长度（中间线性渐变） */
+        private const val ZOOM_LINE_LONG = 22
+        private const val ZOOM_LINE_SHORT = 8
+        /** 相邻两条线的纵向间距 */
+        private const val ZOOM_LINE_GAP = 8
+        /** 指示器距屏幕右缘的留白 */
+        private const val ZOOM_MARGIN = 16
     }
 }

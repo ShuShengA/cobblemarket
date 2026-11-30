@@ -126,12 +126,18 @@ object ItemCelebrationAnimation {
         return if (System.currentTimeMillis() - pendingOriginAt <= PENDING_ORIGIN_TTL_MS) taken else null
     }
 
+    /**
+     * 是否**正在播放或有排队待播**（当前这件播完、下一件立即接上，中间没有空窗）。
+     * 供需要「等动画播完再做某事」的入口轮询（如抽奖按钮：2026-11-29 用户要求动画期间不得开始新一轮滚动）。
+     */
+    fun isBusy(): Boolean = active || queue.isNotEmpty()
+
     /** 入队一件；空闲则立即开播，正在播则排队等前面播完 */
     fun trigger(itemNbt: NbtCompound, count: Int, source: String) {
         // 个人开关按来源分流，走的是**物品那一组**（设置弹窗「物品」标题下），与精灵侧各自独立。
         // ⚠ 主市场与 **RP 商城**同组（都是"在市场上直接买"，2026-09-25 拍板）。
         // 未知来源归到低频那组，宁可多播也不要静默吞掉。
-        val allowed = if (source == CelebrationSource.MARKET.name || source == CelebrationSource.STORE.name)
+        val allowed = if (source == CelebrationSource.MARKET.name || source == CelebrationSource.STORE.name || source == CelebrationSource.GACHA.name)
             ClientConfig.celebrationItemOnMarketBuy
         else
             ClientConfig.celebrationItemOnAuctionAndOrder

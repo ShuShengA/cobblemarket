@@ -10,6 +10,7 @@ import com.shusheng.cobblemarket.currency.CustomShopCooldownState
 import com.shusheng.cobblemarket.currency.DEFAULT_CLAIM_HOURS
 import com.shusheng.cobblemarket.currency.MAX_CLAIM_HOURS
 import com.shusheng.cobblemarket.currency.MAX_COOLDOWN_HOURS
+import com.shusheng.cobblemarket.currency.MAX_GACHA_PRICE
 import com.shusheng.cobblemarket.currency.MarketCurrency
 import com.shusheng.cobblemarket.currency.NpcDisplayMeta
 import com.shusheng.cobblemarket.currency.customShopErrorText
@@ -79,7 +80,11 @@ data class CustomShopAdminInfo(
     /** 本店紫卡购买折扣覆盖（-1 = 跟随卡配置、0 = 本店不优惠、0~1 = 覆盖） */
     val purpleCardShopDiscount: Double = -1.0,
     /** 本店黑卡购买折扣覆盖（同上；黑卡优先于紫卡） */
-    val blackCardShopDiscount: Double = -1.0
+    val blackCardShopDiscount: Double = -1.0,
+    /** 抽奖店的**每次抽奖价格**（0 = 免费；只有 `gacha` 店用得到，2026-11-29 追加） */
+    val gachaPrice: Long = 0L,
+    /** 抽奖店**是否提供十连抽**（默认 false = 不提供；2026-11-29 追加，详情页「十连抽」开关回显用） */
+    val allowTenPull: Boolean = false
 )
 
 /** 管理界面「附近实体」列表的一项 */
@@ -129,6 +134,9 @@ data class CustomShopAdminListPayload(
                     // ⚠ 追加在**末尾**（payload 顺序铁律）
                     b.writeDouble(s.purpleCardShopDiscount)
                     b.writeDouble(s.blackCardShopDiscount)
+                    // ⚠ 追加在本店的字段块末尾（2026-11-29：抽奖价格 / 是否允许十连）
+                    b.writeLong(s.gachaPrice)
+                    b.writeBoolean(s.allowTenPull)
                     b.writeInt(s.npcs.size)
                     s.npcs.forEach { n ->
                         b.writeString(n.uuid, ADMIN_MAX_TEXT)
@@ -171,6 +179,8 @@ data class CustomShopAdminListPayload(
                     val itemCooldownHours = b.readInt()
                     val purpleCardShopDiscount = b.readDouble()
                     val blackCardShopDiscount = b.readDouble()
+                    val gachaPrice = b.readLong()
+                    val allowTenPull = b.readBoolean()
                     val npcListCount = b.readInt()
                     if (npcListCount < 0 || npcListCount > ADMIN_MAX_NPCS_PER_SHOP) {
                         throw IllegalArgumentException("custom shop admin npc count out of range: $npcListCount")
@@ -187,7 +197,8 @@ data class CustomShopAdminListPayload(
                     }
                     CustomShopAdminInfo(
                         id, name, type, enabled, pokemonCount, itemCount, npcCount, npcs, currency, mode,
-                        claimHours, cooldownHours, itemCooldownHours, purpleCardShopDiscount, blackCardShopDiscount
+                        claimHours, cooldownHours, itemCooldownHours, purpleCardShopDiscount, blackCardShopDiscount,
+                        gachaPrice, allowTenPull
                     )
                 }
                 val nearbyCount = b.readInt()
@@ -234,10 +245,14 @@ data class CreateCustomShopPayload(
     val mode: String = CustomShopMode.NORMAL.id,
     /** 领取周期（小时）；只有 `claim` 用得到 */
     val claimHours: Int = DEFAULT_CLAIM_HOURS,
-    /** 整店购买冷却（小时，0 = 不开）；只有 `normal` 用得到 */
+    /** 整店购买冷却（小时，0 = 不开）；`normal` 与 `gacha`（抽奖后的整店冷却）用得到 */
     val cooldownHours: Int = 0,
-    /** 商品各自冷却（小时，0 = 不开）；只有 `normal` 用得到 */
-    val itemCooldownHours: Int = 0
+    /** 商品各自冷却（小时，0 = 不开）；只有 `normal` 店用（抽奖店的档位冷却已移除） */
+    val itemCooldownHours: Int = 0,
+    /** 抽奖店：每次抽奖价格（0 = 免费）；只有 `gacha` 用得到 */
+    val gachaPrice: Long = 0L,
+    /** 抽奖店：是否提供十连抽（默认 false = 不提供；2026-11-29 追加，只对 `gacha` 有意义） */
+    val allowTenPull: Boolean = false
 ) : CustomPayload {
     override fun getId() = ID
     companion object {
@@ -254,6 +269,9 @@ data class CreateCustomShopPayload(
                 // ⚠ 追加在**末尾**（payload 顺序铁律）
                 b.writeInt(p.cooldownHours)
                 b.writeInt(p.itemCooldownHours)
+                b.writeLong(p.gachaPrice)
+                // ⚠ 追加在**末尾**（payload 顺序铁律）
+                b.writeBoolean(p.allowTenPull)
             },
             { b ->
                 CreateCustomShopPayload(
@@ -264,7 +282,9 @@ data class CreateCustomShopPayload(
                     mode = b.readString(ADMIN_MAX_TEXT),
                     claimHours = b.readInt(),
                     cooldownHours = b.readInt(),
-                    itemCooldownHours = b.readInt()
+                    itemCooldownHours = b.readInt(),
+                    gachaPrice = b.readLong(),
+                    allowTenPull = b.readBoolean()
                 )
             }
         )
@@ -310,6 +330,45 @@ data class SetCustomShopCooldownPayload(
         val CODEC: PacketCodec<PacketByteBuf, SetCustomShopCooldownPayload> = PacketCodec.of(
             { p, b -> b.writeString(p.id, ADMIN_MAX_TEXT); b.writeInt(p.hours); b.writeInt(p.itemHours) },
             { b -> SetCustomShopCooldownPayload(b.readString(ADMIN_MAX_TEXT), b.readInt(), b.readInt()) }
+        )
+    }
+}
+
+/**
+ * 设置**抽奖店的每次抽奖价格**（2026-11-29 管理端详情页「抽奖价格」）。
+ *
+ * 0 = 免费；只有 `gacha` 店用得到，服务端对其它模式按类型错误拒绝。
+ */
+data class SetCustomShopGachaPricePayload(
+    val id: String,
+    val price: Long
+) : CustomPayload {
+    override fun getId() = ID
+    companion object {
+        val ID = CustomPayload.Id<SetCustomShopGachaPricePayload>(CobbleMarket.id("set_custom_shop_gacha_price"))
+        val CODEC: PacketCodec<PacketByteBuf, SetCustomShopGachaPricePayload> = PacketCodec.of(
+            { p, b -> b.writeString(p.id, ADMIN_MAX_TEXT); b.writeLong(p.price) },
+            { b -> SetCustomShopGachaPricePayload(b.readString(ADMIN_MAX_TEXT), b.readLong()) }
+        )
+    }
+}
+
+/**
+ * 设置**抽奖店是否提供十连抽**（2026-11-29 管理端详情页「十连抽」开关）。
+ *
+ * ⚠ 这是服务端最终判据（`GachaService.roll` 会拒绝 tenPull）；只有 `gacha` 店用得到，
+ *   服务端对其它模式按类型错误拒绝。关掉后玩家界面只显示「抽一次」按钮。
+ */
+data class SetCustomShopTenPullPayload(
+    val id: String,
+    val allow: Boolean
+) : CustomPayload {
+    override fun getId() = ID
+    companion object {
+        val ID = CustomPayload.Id<SetCustomShopTenPullPayload>(CobbleMarket.id("set_custom_shop_ten_pull"))
+        val CODEC: PacketCodec<PacketByteBuf, SetCustomShopTenPullPayload> = PacketCodec.of(
+            { p, b -> b.writeString(p.id, ADMIN_MAX_TEXT); b.writeBoolean(p.allow) },
+            { b -> SetCustomShopTenPullPayload(b.readString(ADMIN_MAX_TEXT), b.readBoolean()) }
         )
     }
 }
@@ -468,7 +527,8 @@ object CustomShopAdminNetwork {
                     sendResult(player, false, customShopErrorText(CustomShopError.INVALID_MODE, payload.mode))
                     return@execute
                 }
-                if (payload.claimHours !in 1..MAX_CLAIM_HOURS) {
+                // 0 = 每个玩家只能领取一次（新手礼包，2026-11-29 用户拍板）⇒ 与 create 的校验一致
+                if (payload.claimHours !in 0..MAX_CLAIM_HOURS) {
                     sendResult(player, false, customShopErrorText(CustomShopError.INVALID_PERIOD, payload.claimHours))
                     return@execute
                 }
@@ -483,10 +543,14 @@ object CustomShopAdminNetwork {
                     )
                     return@execute
                 }
+                if (payload.gachaPrice !in 0L..MAX_GACHA_PRICE) {
+                    sendResult(player, false, customShopErrorText(CustomShopError.INVALID_PRICE))
+                    return@execute
+                }
                 val state = CustomShopState.get(player.server)
                 val error = state.create(
                     payload.id, payload.name, type, currency, mode, payload.claimHours, payload.cooldownHours,
-                    payload.itemCooldownHours
+                    payload.itemCooldownHours, payload.gachaPrice, payload.allowTenPull
                 )
                 if (error != null) {
                     sendResult(player, false, customShopErrorText(error))
@@ -528,6 +592,59 @@ object CustomShopAdminNetwork {
             }
         }
 
+        // 抽奖店：修改「每次抽奖价格」（管理端详情页；创建窗只在建店时设一次）
+        registerC2S(SetCustomShopGachaPricePayload.ID, SetCustomShopGachaPricePayload.CODEC) { payload, player ->
+            if (!MarketPermissions.has(player, MarketPermissions.POINTS_SHOP)) return@registerC2S
+            if (!RequestThrottle.allowNotify(player, "custom_shop_admin_gacha_price", RequestThrottle.WRITE_INTERVAL_MS)) {
+                return@registerC2S
+            }
+            player.server.execute {
+                if (payload.price !in 0L..MAX_GACHA_PRICE) {
+                    sendResult(player, false, customShopErrorText(CustomShopError.INVALID_PRICE))
+                    return@execute
+                }
+                val state = CustomShopState.get(player.server)
+                val error = state.setGachaPrice(payload.id, payload.price)
+                if (error != null) {
+                    sendResult(player, false, customShopErrorText(error, payload.id))
+                    return@execute
+                }
+                PersistHelper.requestSave(player.server)
+                sendResult(
+                    player,
+                    true,
+                    Text.translatable("cobblemarket.gacha.price_set", payload.price)
+                )
+                sendToPlayer(player, buildList(player))
+            }
+        }
+
+        // 抽奖店：切换「是否提供十连抽」（管理端详情页；服务端最终判据在 GachaService.roll）
+        registerC2S(SetCustomShopTenPullPayload.ID, SetCustomShopTenPullPayload.CODEC) { payload, player ->
+            if (!MarketPermissions.has(player, MarketPermissions.POINTS_SHOP)) return@registerC2S
+            if (!RequestThrottle.allowNotify(player, "custom_shop_admin_ten_pull", RequestThrottle.WRITE_INTERVAL_MS)) {
+                return@registerC2S
+            }
+            player.server.execute {
+                val state = CustomShopState.get(player.server)
+                val error = state.setAllowTenPull(payload.id, payload.allow)
+                if (error != null) {
+                    sendResult(player, false, customShopErrorText(error, payload.id))
+                    return@execute
+                }
+                PersistHelper.requestSave(player.server)
+                sendResult(
+                    player,
+                    true,
+                    Text.translatable(
+                        if (payload.allow) "cobblemarket.shop_admin.detail.ten_pull_set_on"
+                        else "cobblemarket.shop_admin.detail.ten_pull_set_off"
+                    )
+                )
+                sendToPlayer(player, buildList(player))
+            }
+        }
+
         registerC2S(SetCustomShopTypePayload.ID, SetCustomShopTypePayload.CODEC) { payload, player ->
             if (!MarketPermissions.has(player, MarketPermissions.POINTS_SHOP)) return@registerC2S
             if (!RequestThrottle.allowNotify(player, "custom_shop_admin_type", RequestThrottle.WRITE_INTERVAL_MS)) {
@@ -546,11 +663,15 @@ object CustomShopAdminNetwork {
                     return@execute
                 }
                 PersistHelper.requestSave(player.server)
+                // 回执文案按模式分：抽奖店不说「出售」（2026-11-29 用户指出 —— 抽奖模式的提示还是出售）
+                val msgKey = if (state.find(payload.id)?.mode == com.shusheng.cobblemarket.currency.CustomShopMode.GACHA) {
+                    "cobblemarket.shop.type_set_gacha"
+                } else "cobblemarket.shop.type_set"
                 sendResult(
                     player,
                     true,
                     Text.translatable(
-                        "cobblemarket.shop.type_set", payload.id,
+                        msgKey, payload.id,
                         com.shusheng.cobblemarket.currency.customShopTypeText(type)
                     )
                 )
@@ -574,12 +695,20 @@ object CustomShopAdminNetwork {
                     return@execute
                 }
                 PersistHelper.requestSave(player.server)
+                // 回执按模式分：抽奖店没有「商品各自冷却」，别带上后半句（2026-11-30 排查）
+                val gacha = state.find(payload.id)?.mode == CustomShopMode.GACHA
                 sendResult(
                     player,
                     true,
-                    Text.translatable(
-                        "cobblemarket.shop.cooldown_set", payload.id, payload.hours, payload.itemHours
-                    )
+                    if (gacha) {
+                        Text.translatable(
+                            "cobblemarket.shop.cooldown_set_gacha", payload.id, payload.hours
+                        )
+                    } else {
+                        Text.translatable(
+                            "cobblemarket.shop.cooldown_set", payload.id, payload.hours, payload.itemHours
+                        )
+                    }
                 )
                 sendToPlayer(player, buildList(player))
             }
@@ -636,7 +765,13 @@ object CustomShopAdminNetwork {
                 player.server.playerManager.playerList.forEach { online ->
                     sendToPlayer(online, PointMarketNetwork.buildCooldownStatus(online, shop))
                 }
-                sendResult(player, true, Text.translatable("cobblemarket.shop.cooldown_reset", shop.id))
+                // 回执按模式分：抽奖店不说「可立即购买」（2026-11-30 排查）
+                val resetKey = if (shop.mode == CustomShopMode.GACHA) {
+                    "cobblemarket.shop.cooldown_reset_gacha"
+                } else {
+                    "cobblemarket.shop.cooldown_reset"
+                }
+                sendResult(player, true, Text.translatable(resetKey, shop.id))
                 sendToPlayer(player, buildList(player))
             }
         }
@@ -703,6 +838,8 @@ object CustomShopAdminNetwork {
                 }
                 val name = shop.name
                 val entries = shop.entryCount()
+                // 抽奖店没有格子商品，回执改成「奖池一并清除」（2026-11-30 排查）
+                val gacha = shop.mode == CustomShopMode.GACHA
                 state.delete(payload.id)
                 // 同 id 重建的店不能继承旧冷却 / 领取周期：删店时一并清掉
                 CustomShopCooldownState.get(player.server).clearShop(payload.id.trim().lowercase())
@@ -711,7 +848,11 @@ object CustomShopAdminNetwork {
                 sendResult(
                     player,
                     true,
-                    Text.translatable("cobblemarket.shop.deleted", payload.id, name, entries)
+                    if (gacha) {
+                        Text.translatable("cobblemarket.shop.deleted_gacha", payload.id, name)
+                    } else {
+                        Text.translatable("cobblemarket.shop.deleted", payload.id, name, entries)
+                    }
                 )
                 sendToPlayer(player, buildList(player))
             }
@@ -853,7 +994,9 @@ object CustomShopAdminNetwork {
                 cooldownHours = shop.cooldownHours,
                 itemCooldownHours = shop.itemCooldownHours,
                 purpleCardShopDiscount = shop.purpleCardShopDiscount,
-                blackCardShopDiscount = shop.blackCardShopDiscount
+                blackCardShopDiscount = shop.blackCardShopDiscount,
+                gachaPrice = shop.gachaPrice,
+                allowTenPull = shop.allowTenPull
             )
         }
 

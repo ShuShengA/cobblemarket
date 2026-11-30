@@ -68,6 +68,12 @@ object CustomCursor {
      */
     fun render(context: DrawContext, mouseX: Int, mouseY: Int, screen: Screen?) {
         val client = MinecraftClient.getInstance()
+        // ⚠ 照片编辑器：画笔 / 橡皮悬停在照片上时，指针是界面自绘的笔尖图标（系统光标已被界面隐藏）——
+        //   这里既不再画模组光标（否则笔尖旁边多出一个「鼠标」），也不要恢复系统光标（交给编辑器自己管）
+        if ((screen as? com.shusheng.cobblemarket.screen.PhotoEditScreen)?.hidesCustomCursor() == true) {
+            hiddenByUs = false
+            return
+        }
         if (ClientConfig.customCursor && isMarketScreen(screen) && isWindowHovered(client)) {
             hiddenByUs = true
             setGlfwCursor(client, GLFW.GLFW_CURSOR_HIDDEN)

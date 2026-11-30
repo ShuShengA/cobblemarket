@@ -8,7 +8,11 @@ import com.shusheng.cobblemarket.client.ClientPermissionCache
 import com.shusheng.cobblemarket.client.CobbleMarketClient
 import com.shusheng.cobblemarket.client.IconAnimMode
 import com.shusheng.cobblemarket.client.LoadState
+import com.shusheng.cobblemarket.client.PeekHud
 import com.shusheng.cobblemarket.client.PhotoCapture
+import com.shusheng.cobblemarket.client.PhotoGalleryUi
+import com.shusheng.cobblemarket.client.TeleportUi
+import com.shusheng.cobblemarket.client.MarketStateCache
 import com.shusheng.cobblemarket.client.PlayerSkinCache
 import com.shusheng.cobblemarket.client.QuickCommandBind
 import com.shusheng.cobblemarket.client.drawItemWithBar
@@ -80,13 +84,24 @@ import java.util.UUID
  * - 绑定弹窗复用「标记可疑玩家」那套样式（标题 + 输入框 + 确定/取消），
  *   弹窗期间松手不关界面（见 [isModalSessionActive]）
  *
- * ## 相机按钮（功能2，2026-11-20）
+ * ## 相机 / 相册按钮（2026-11-20 相机，2026-11-25 相册）
  *
- * 精灵 / 物品两个大框**中缝的正上方**（水平居中）放一枚相机按钮，**与快捷指令按钮同大（32×32）**
- * （用户 2026-11-20 要求；1080p/S3 档三框距屏顶 40px，32 + 间隙 2 + 上浮 6 = 40，正好放下）。
- * 点击 = 进入**取景界面**（[com.shusheng.cobblemarket.screen.PhotoCaptureScreen]）：
+ * 精灵 / 物品两个大框**中缝的正上方**放**两枚**按钮（相机在左、相册在右，**整体水平居中**），
+ * **与快捷指令按钮同大（32×32）**（用户 2026-11-20 要求；1080p/S3 档三框距屏顶 40px，
+ * 32 + 间隙 2 + 上浮 6 = 40，正好放下）。
+ * 相机 = 进入**取景界面**（[com.shusheng.cobblemarket.screen.PhotoCaptureScreen]）：
  * 屏幕四角显示取景角标，**左键拍照、右键退出**；拍照时先关掉取景界面、再等两 tick 截图 ——
  * 照片里不含任何模组界面。照片算「展示」，受展示开关与冷却约束。
+ * 相册 = 收起本界面后打开**本地相册**（[com.shusheng.cobblemarket.screen.PhotoGalleryScreen]，
+ * 时序见 `client/PhotoGalleryUi`）。两枚按钮的悬停窗就是「相机」/「相册」两个短名。
+ *
+ * ## 位置传送按钮（2026-11-27；2026-11-29 改为与相机按钮对称）
+ *
+ * **精灵框左侧**放一颗与相机 / 相册按钮**同尺寸**（[CAMERA_BTN]）的按钮，垂直居中于精灵框
+ * —— 正好是「物品框右侧的相机 / 相册」的镜像位。图标沿用
+ * `textures/gui/icon/teleport.png`（256×256 世界图，缩进小按钮内）。与三框组共用入场下落 /
+ * 收起上收动画，悬停同样瞬间上浮。点击后收起本界面，再打开
+ * [com.shusheng.cobblemarket.screen.TeleportScreen]（延迟开界面的时序见 `client/TeleportUi`）。
  */
 class QuickShowcaseScreen(
     /**
@@ -165,10 +180,18 @@ class QuickShowcaseScreen(
     private val quickCommandAddIcon =
         Identifier.of("cobblemarket", "textures/gui/icon/quick_command_add.png")
 
-    // ── 相机按钮（功能2，2026-11-20）──
+    // ── 相机 / 相册按钮（2026-11-20 相机、2026-11-25 相册）──
     /** 相机图标（48×48，缩到按钮内） */
     private val cameraIcon =
         Identifier.of("cobblemarket", "textures/gui/icon/camera.png")
+
+    /** 相册图标（用户 2026-11-25 提供，48×48 叠放照片） */
+    private val galleryIcon =
+        Identifier.of("cobblemarket", "textures/gui/icon/photos.png")
+
+    /** 位置传送入口图标（2026-11-27 用户提供的世界图 worlds.png，256×256；入库名 teleport.png） */
+    private val teleportIcon =
+        Identifier.of("cobblemarket", "textures/gui/icon/teleport.png")
 
     // ── 精灵那一侧的渲染状态 ──
     /**
@@ -286,10 +309,19 @@ class QuickShowcaseScreen(
             drawQuickCommandButtons(
                 context, mouseX, mouseY, baseY + BTN + GAP + offset, interactive = false
             )
-            // 相机按钮同理：跟三框组一起上收
-            drawCameraButton(
-                context, mouseX, mouseY, baseY + BTN + GAP + offset, interactive = false
-            )
+            // 相机 / 相册按钮同理：跟三框组一起上收（服主关闭「拍照 / 相册」时整个不画）
+            if (MarketStateCache.photoCaptureEnabled) {
+                drawCameraButton(
+                    context, mouseX, mouseY, baseY + BTN + GAP + offset, interactive = false
+                )
+                drawGalleryButton(
+                    context, mouseX, mouseY, baseY + BTN + GAP + offset, interactive = false
+                )
+            }
+            // 位置传送按钮：与三框组共用同一套上收位移（服主关闭「位置传送」时整个不画）
+            if (MarketStateCache.teleportEnabled) {
+                drawTeleportButton(context, mouseX, mouseY, baseY + BTN + GAP + offset, interactive = false)
+            }
             // 右侧面板**不跟着上收**：从当前位置向右滑出（与入场方向相反）
             if (canSeePeekPanel()) {
                 val panelX = (closeFromPanelX + (width + 8 - closeFromPanelX) * eased).toInt()
@@ -330,10 +362,21 @@ class QuickShowcaseScreen(
         drawQuickCommandButtons(
             context, mouseX, mouseY, baseY + BTN + GAP + drop, interactive = dropDone
         )
-        // 相机按钮：精灵 / 物品两框中缝正上方，随三框组落下 / 收起
-        drawCameraButton(
-            context, mouseX, mouseY, baseY + BTN + GAP + drop, interactive = dropDone
-        )
+        // 相机 / 相册按钮：物品框右侧（放不下时上方并排），随三框组落下 / 收起。
+        // 服主关闭「拍照 / 相册」总开关时整个不画（入口消失）
+        if (MarketStateCache.photoCaptureEnabled) {
+            drawCameraButton(
+                context, mouseX, mouseY, baseY + BTN + GAP + drop, interactive = dropDone
+            )
+            drawGalleryButton(
+                context, mouseX, mouseY, baseY + BTN + GAP + drop, interactive = dropDone
+            )
+        }
+        // 位置传送按钮：精灵框左侧（与相机按钮对称），随三框组一起落下；
+        // 服主关闭「位置传送」时整个不画
+        if (MarketStateCache.teleportEnabled) {
+            drawTeleportButton(context, mouseX, mouseY, baseY + BTN + GAP + drop, interactive = dropDone)
+        }
 
         // 右侧在线玩家面板：从屏幕右缘滑入（不参与三个大框的下落 / 上浮）
         if (canSeePeekPanel()) {
@@ -356,9 +399,16 @@ class QuickShowcaseScreen(
             quickSlotAt(mouseX.toDouble(), mouseY.toDouble())?.let { slot ->
                 drawQuickCommandTooltip(context, slot, mouseX, mouseY)
             }
-            // 相机按钮的悬停窗
+            // 相机 / 相册按钮的悬停窗：放**鼠标右侧**（按钮在物品框右侧）；
+            // 传送按钮在**精灵框左侧**（2026-11-29），悬停窗仍放左侧
             if (cameraButtonAt(mouseX.toDouble(), mouseY.toDouble())) {
-                drawCameraTooltip(context, mouseX, mouseY)
+                drawPhotoTooltip(context, mouseX, mouseY, "cobblemarket.photo.camera_tip", preferRight = true)
+            }
+            if (galleryButtonAt(mouseX.toDouble(), mouseY.toDouble())) {
+                drawPhotoTooltip(context, mouseX, mouseY, "cobblemarket.photo.gallery_tip", preferRight = true)
+            }
+            if (teleportButtonAt(mouseX.toDouble(), mouseY.toDouble())) {
+                drawPhotoTooltip(context, mouseX, mouseY, "cobblemarket.teleport.button_tip", preferRight = false)
             }
         }
     }
@@ -710,8 +760,22 @@ class QuickShowcaseScreen(
         (width / 2 + 4) to (quickBindDialogY() + QUICK_BIND_DIALOG_H - 10 - MARK_BTN_H)
 
     /**
+     * 悬停窗的 x：按元素所在侧决定方向 —— **左块（/传送按钮）放左侧，右块（/相机/相册）放右侧**
+     * （2026-11-27 用户要求）；指定侧放不下就翻到另一侧，最后再夹进屏幕。
+     */
+    private fun tooltipX(preferRight: Boolean, w: Int, mouseX: Int): Int {
+        val gap = 12
+        var x = if (preferRight) mouseX + gap else mouseX - gap - w
+        if (preferRight && x + w > width - 4) x = mouseX - gap - w
+        if (!preferRight && x < 4) x = mouseX + gap
+        if (x + w > width - 4) x = width - 4 - w
+        return x.coerceAtLeast(4)
+    }
+
+    /**
      * 快捷指令按钮的悬停窗：完整指令 + 操作提示；空槽只提示「点击绑定指令」。
-     * 样式照面板行的悬停窗（九宫格 + 不透明底），画在鼠标左下并 clamp。
+     * 样式照面板行的悬停窗（九宫格 + 不透明底）。
+     * 方向：**左块（槽 0–3）放鼠标左侧，右块（槽 4–7）放鼠标右侧**（2026-11-27 用户要求）。
      */
     private fun drawQuickCommandTooltip(context: DrawContext, slot: Int, mouseX: Int, mouseY: Int) {
         val bind = ClientConfig.quickCommands.getOrNull(slot)
@@ -727,9 +791,8 @@ class QuickShowcaseScreen(
         val lineH = textRenderer.fontHeight + 2
         val w = lines.maxOf { (text, _) -> textRenderer.getWidth(text) } + padding * 2
         val h = lines.size * lineH + padding * 2 - 2
-        var x = mouseX - w
+        val x = tooltipX(preferRight = slot >= 4, w = w, mouseX = mouseX)
         var y = mouseY + 12
-        if (x < 4) x = 4
         if (y + h > height - 4) y = mouseY - 12 - h
         if (y < 4) y = 4
         context.matrices.push()
@@ -746,44 +809,103 @@ class QuickShowcaseScreen(
     // ── 相机按钮（功能2，2026-11-20）──
 
     /**
-     * 相机按钮的位置：**精灵 / 物品两框中缝的正上方**、三框组顶边之上 [CAMERA_GAP]。
-     * [idCardBaseY] 是 ID 卡框 y（含落下 / 收起偏移）⇒ 三框组顶边 = idCardBaseY − [BTN] − [GAP]。
-     * 小窗口下贴屏幕顶（[CAMERA_TOP_MARGIN]）。
+     * 相机 + 相册两枚按钮的布局（2026-11-26 用户要求）：
+     *
+     * - **默认在物品框右侧、上下排列**（相机上、相册下，垂直居中于物品框，贴物品框右缘 [PHOTO_RIGHT_GAP]）
+     * - **在线玩家面板占着右侧放不下时，回退到原来的「三框中缝正上方、相机在左相册在右」**
+     *   —— 面板 144 + 右缘 16 把物品框右侧只剩约 20px（1080p/S3），32px 按钮塞不进去，
+     *   硬放会被面板盖住（面板渲染在其后）。⚠ 这是**已知的两套布局**，右侧放得下就优先右侧。
+     * - 上下间距 [PHOTO_V_GAP] = 8 **大于**悬停上浮 [QUICK_LIFT] = 6 ⇒ 相册按钮上浮不会碰到相机
+     *   （用户 2026-11-26 特别提醒）
      */
-    private fun cameraButtonOrigin(idCardBaseY: Int): Pair<Int, Int> {
-        val x = width / 2 - CAMERA_BTN / 2
-        val rawY = idCardBaseY - BTN - GAP - CAMERA_GAP - CAMERA_BTN
-        // 收起动画期间允许移出屏幕（与三框一起上收）；其余时候贴顶保底
-        val y = if (closing) rawY else rawY.coerceAtLeast(CAMERA_TOP_MARGIN)
-        return x to y
+    private fun photoButtonsOnRight(): Boolean {
+        if (!canSeePeekPanel()) return true
+        val rightEdge = width / 2 + GAP / 2 + BTN + PHOTO_RIGHT_GAP + CAMERA_BTN
+        return rightEdge + PHOTO_RIGHT_GAP <= peekPanelTargetX()
     }
 
-    /** 鼠标是否在相机按钮上（含上浮露出的顶部带，与快捷指令按钮同一口径） */
+    /** 两枚按钮整块高度（相机 + 间距 + 相册） */
+    private val photoBlockH: Int get() = CAMERA_BTN * 2 + PHOTO_V_GAP
+
+    private fun photoButtonStartX(): Int =
+        if (photoButtonsOnRight()) {
+            // 物品框右缘 + 间隙（rightX = width/2 + GAP/2，见 init）
+            width / 2 + GAP / 2 + BTN + PHOTO_RIGHT_GAP
+        } else {
+            // 回退布局：三框中缝正上方、水平并排居中
+            width / 2 - (CAMERA_BTN * 2 + GALLERY_GAP) / 2
+        }
+
+    private fun cameraButtonOrigin(idCardBaseY: Int): Pair<Int, Int> =
+        photoButtonStartX() to photoButtonsY(idCardBaseY)
+
+    private fun galleryButtonOrigin(idCardBaseY: Int): Pair<Int, Int> =
+        (photoButtonStartX() + if (photoButtonsOnRight()) 0 else CAMERA_BTN + GALLERY_GAP) to
+            (photoButtonsY(idCardBaseY) + if (photoButtonsOnRight()) CAMERA_BTN + PHOTO_V_GAP else 0)
+
+    private fun photoButtonsY(idCardBaseY: Int): Int =
+        if (photoButtonsOnRight()) {
+            // 垂直居中于物品框。⚠ 必须用**传入的** [idCardBaseY]（它已包含落下 / 收起两种偏移），
+            //   不能自己算 `baseY + dropOffsetY()` —— 那只反映**落下**动画，关闭时按钮会不跟着上收、
+            //   直接停在原地直到界面消失（2026-11-26 用户实测报出）。
+            idCardBaseY - BTN - GAP + (BTN - photoBlockH) / 2
+        } else {
+            photoButtonY(idCardBaseY)
+        }
+
+    private fun photoButtonY(idCardBaseY: Int): Int {
+        val rawY = idCardBaseY - BTN - GAP - CAMERA_GAP - CAMERA_BTN
+        // 收起动画期间允许移出屏幕（与三框一起上收）；
+        // ⚠ **落下动画期间也不能钳到顶部**：`drop` 是负偏移，`rawY` 一开始在屏幕外上方，
+        //   若这时 coerceAtLeast 钳成 CAMERA_TOP_MARGIN，按钮会从第一帧就钉在最终位置的顶部、
+        //   三框还没落下来它已经"出现"了（2026-11-21 用户实测顺序不对）。
+        //   钳位只在**落定后**生效（小窗口下把按钮压回屏幕内）。
+        return if (closing || !dropFinished()) rawY else rawY.coerceAtLeast(CAMERA_TOP_MARGIN)
+    }
+
+    /** 鼠标是否在相机按钮上（含上浮露出的顶部带，与快捷指令按钮同一口径；开关关闭时不算） */
     private fun cameraButtonAt(mouseX: Double, mouseY: Double): Boolean {
-        if (closing) return false
+        if (closing || !MarketStateCache.photoCaptureEnabled) return false
         val (x, y) = cameraButtonOrigin(baseY + BTN + GAP + dropOffsetY())
         return mouseX >= x && mouseX < x + CAMERA_BTN &&
             mouseY >= y - QUICK_LIFT && mouseY < y + CAMERA_BTN
     }
 
-    /** 相机按钮：与三框同款底色 + 相机图标；悬停瞬间上浮 [QUICK_LIFT] */
-    private fun drawCameraButton(
+    /** 鼠标是否在相册按钮上（同上） */
+    private fun galleryButtonAt(mouseX: Double, mouseY: Double): Boolean {
+        if (closing || !MarketStateCache.photoCaptureEnabled) return false
+        val (x, y) = galleryButtonOrigin(baseY + BTN + GAP + dropOffsetY())
+        return mouseX >= x && mouseX < x + CAMERA_BTN &&
+            mouseY >= y - QUICK_LIFT && mouseY < y + CAMERA_BTN
+    }
+
+    /**
+     * 拍摄 / 相册 / 位置传送按钮：与三框同款底色 + 图标；悬停瞬间上浮 [QUICK_LIFT]。
+     *
+     * @param texSize 图标**源图**边长（相机 / 相册 = 48；位置传送 = 256 的世界图），
+     *   统一按按钮内框等比缩放 —— 别写死 [CAMERA_TEX]，否则传送按钮会把 256 的图按 48 画。
+     */
+    private fun drawPhotoButton(
         context: DrawContext,
         mouseX: Int,
         mouseY: Int,
-        idCardBaseY: Int,
+        origin: Pair<Int, Int>,
+        icon: Identifier,
         interactive: Boolean,
+        texSize: Int = CAMERA_TEX,
     ) {
-        val (x, originY) = cameraButtonOrigin(idCardBaseY)
-        val hovered = interactive && cameraButtonAt(mouseX.toDouble(), mouseY.toDouble())
+        val (x, originY) = origin
+        val hovered = interactive &&
+            mouseX >= x && mouseX < x + CAMERA_BTN &&
+            mouseY >= originY - QUICK_LIFT && mouseY < originY + CAMERA_BTN
         val y = if (hovered) (originY - QUICK_LIFT).coerceAtLeast(0) else originY
         drawNineSlice(
             context, DIALOG_BACKGROUND_TEXTURE, x, y, CAMERA_BTN, CAMERA_BTN,
             0, DIALOG_BACKGROUND_TEX_H
         )
-        // 图标 48 → 26，在按钮内居中（四周各留 3px）
+        // 图标缩到按钮内框，在按钮内居中（四周各留 3px）
         val iconSize = CAMERA_BTN - 6
-        val scale = iconSize / CAMERA_TEX.toFloat()
+        val scale = iconSize / texSize.toFloat()
         context.matrices.push()
         context.matrices.translate(
             x + (CAMERA_BTN - iconSize) / 2.0,
@@ -792,11 +914,31 @@ class QuickShowcaseScreen(
         )
         context.matrices.scale(scale, scale, 1f)
         context.drawTexture(
-            cameraIcon, 0, 0, 0f, 0f,
-            CAMERA_TEX, CAMERA_TEX, CAMERA_TEX, CAMERA_TEX
+            icon, 0, 0, 0f, 0f,
+            texSize, texSize, texSize, texSize
         )
         context.matrices.pop()
     }
+
+    private fun drawCameraButton(
+        context: DrawContext,
+        mouseX: Int,
+        mouseY: Int,
+        idCardBaseY: Int,
+        interactive: Boolean,
+    ) = drawPhotoButton(
+        context, mouseX, mouseY, cameraButtonOrigin(idCardBaseY), cameraIcon, interactive
+    )
+
+    private fun drawGalleryButton(
+        context: DrawContext,
+        mouseX: Int,
+        mouseY: Int,
+        idCardBaseY: Int,
+        interactive: Boolean,
+    ) = drawPhotoButton(
+        context, mouseX, mouseY, galleryButtonOrigin(idCardBaseY), galleryIcon, interactive
+    )
 
     /** 点击相机：收起快速功能界面 → 进入取景界面（左键拍照 / 右键退出，流程见 [PhotoCapture]） */
     private fun startPhotoCapture() {
@@ -806,15 +948,74 @@ class QuickShowcaseScreen(
         closeSelf()
     }
 
-    /** 相机按钮悬停窗（单行；样式同快捷指令悬停窗） */
-    private fun drawCameraTooltip(context: DrawContext, mouseX: Int, mouseY: Int) {
-        val text = Text.translatable("cobblemarket.photo.camera_tip")
+    /** 点击相册：收起快速功能界面 → 打开本地相册（时序见 [PhotoGalleryUi]） */
+    private fun startGallery() {
+        if (closing || !dropFinished()) return
+        playButtonClickSound()
+        PhotoGalleryUi.requestOpen()
+        closeSelf()
+    }
+
+    // ── 位置传送按钮（2026-11-27；2026-11-29 改为与相机按钮对称）──
+
+    /**
+     * 位置传送入口：**精灵框左侧**、垂直居中于精灵框 —— 与「物品框右侧的相机 / 相册按钮」
+     * 关于屏幕中心对称，尺寸同为 [CAMERA_BTN]（2026-11-29 用户要求）。
+     * [idCardBaseY] 已包含落下 / 收起位移（与相机按钮同一口径）。
+     * ⚠ 不参与相机 / 相册的「回退到三框上方并排」布局：左侧没有面板遮挡，固定在精灵框左侧。
+     */
+    private fun teleportButtonOrigin(idCardBaseY: Int): Pair<Int, Int> =
+        // 精灵框左缘（width/2 - BTN - GAP/2）再往左：间隙 + 按钮宽（镜像物品框右侧的相机按钮）
+        (width / 2 - BTN - GAP / 2 - PHOTO_RIGHT_GAP - CAMERA_BTN) to
+            // 垂直居中于大框行（精灵 / 物品同一排 = idCardBaseY - BTN - GAP 起）
+            (idCardBaseY - BTN - GAP + (BTN - CAMERA_BTN) / 2)
+
+    /** 鼠标是否在位置传送按钮上（含上浮露出的顶部带，口径同相机 / 相册按钮；落下完成前不计；开关关闭时不算） */
+    private fun teleportButtonAt(mouseX: Double, mouseY: Double): Boolean {
+        if (closing || !dropFinished() || !MarketStateCache.teleportEnabled) return false
+        val (x, y) = teleportButtonOrigin(baseY + BTN + GAP + dropOffsetY())
+        return mouseX >= x && mouseX < x + CAMERA_BTN &&
+            mouseY >= y - QUICK_LIFT && mouseY < y + CAMERA_BTN
+    }
+
+    /** 画位置传送按钮：与相机 / 相册同款小按钮（九宫格底 + 图标；悬停上浮 [QUICK_LIFT]） */
+    private fun drawTeleportButton(
+        context: DrawContext,
+        mouseX: Int,
+        mouseY: Int,
+        idCardBaseY: Int,
+        interactive: Boolean,
+    ) = drawPhotoButton(
+        context, mouseX, mouseY, teleportButtonOrigin(idCardBaseY), teleportIcon, interactive,
+        texSize = TELEPORT_ICON_TEX
+    )
+
+    /** 点击位置传送：收起快速功能界面 → 打开传送界面（时序见 [TeleportUi]） */
+    private fun startTeleport() {
+        if (closing || !dropFinished()) return
+        playButtonClickSound()
+        TeleportUi.requestOpen()
+        closeSelf()
+    }
+
+    /**
+     * 相机 / 相册 / 位置传送按钮悬停窗（单行；样式同快捷指令悬停窗）。
+     * [preferRight] = 放鼠标右侧（相机/相册在物品框右侧）；传送按钮在精灵框左侧，
+     * 传 false（放左侧）。
+     */
+    private fun drawPhotoTooltip(
+        context: DrawContext,
+        mouseX: Int,
+        mouseY: Int,
+        key: String,
+        preferRight: Boolean,
+    ) {
+        val text = Text.translatable(key)
         val padding = 4
         val w = textRenderer.getWidth(text) + padding * 2
         val h = textRenderer.fontHeight + padding * 2
-        var x = mouseX - w
+        val x = tooltipX(preferRight, w, mouseX)
         var y = mouseY + 12
-        if (x < 4) x = 4
         if (y + h > height - 4) y = mouseY - 12 - h
         if (y < 4) y = 4
         context.matrices.push()
@@ -1008,11 +1209,14 @@ class QuickShowcaseScreen(
             if (i > 0) {
                 context.fill(panelX + 4, y, panelX + PANEL_W - 4, y + 1, 0xFF888888.toInt())
             }
-            // 名字：24 行高、8px 字 → y+8 垂直居中；右侧依次是标记位 + 头像
+            // 名字：24 行高、8px 字 → y+8 垂直居中；右侧依次是标记位 + 头像。
+            // **正在监视的目标标绿**（2026-11-30 用户要求）：`PeekHud.targetUuid` 是**纯客户端状态**
+            // （服务端只下发给发起监视的这名玩家）⇒ 只影响自己，其他玩家/监察者打开同一界面不受影响
             context.drawTextWithShadow(
                 textRenderer,
                 Text.literal(truncateName(entry.name, PANEL_W - 52)),
-                panelX + 6, y + 8, 0xFFFFFF
+                panelX + 6, y + 8,
+                if (PeekHud.targetUuid == entry.uuid) 0x55FF55 else 0xFFFFFF
             )
             val avatarX = panelX + PANEL_W - 4 - PANEL_AVATAR - 4
             val markIconX = panelX + PANEL_W - 42
@@ -1073,6 +1277,11 @@ class QuickShowcaseScreen(
     private fun drawDimensionTooltip(context: DrawContext, entry: PeekTargetEntry, mouseX: Int, mouseY: Int) {
         data class TipLine(val text: Text, val icon: Boolean, val color: Int)
         val lines = mutableListOf<TipLine>()
+        // 本服累计在线时长（2026-11-26 用户要求）：**第一行**，维度退到第二行
+        lines += TipLine(
+            com.shusheng.cobblemarket.client.PlayTimeText.full(entry.playTimeTicks),
+            false, 0xFFFFFF
+        )
         lines += TipLine(
             Text.translatable(
                 "cobblemarket.quick_showcase.dimension",
@@ -1463,6 +1672,16 @@ class QuickShowcaseScreen(
             startPhotoCapture()
             return true
         }
+        // 相册按钮：收起界面后打开本地相册
+        if (button == 0 && !closing && dropFinished() && galleryButtonAt(mouseX, mouseY)) {
+            startGallery()
+            return true
+        }
+        // 位置传送按钮：收起界面后打开传送界面
+        if (button == 0 && !closing && dropFinished() && teleportButtonAt(mouseX, mouseY)) {
+            startTeleport()
+            return true
+        }
 
         // 快捷指令按钮：左键 = 空槽绑定 / 已绑定直接使用；右键 = 编辑。
         // ⚠ 必须排在下面的「右键标记玩家」之前 —— 那一支对没有 overview 权限的玩家不生效，
@@ -1755,6 +1974,9 @@ class QuickShowcaseScreen(
         private const val QUICK_BLOCK = QUICK_BTN * QUICK_COLS + (QUICK_COLS - 1) * QUICK_GAP
         /** 整块与 ID 卡框之间的水平间隙（ID 卡两侧各 76px 空间里居中：14 + 48 + 14） */
         private const val QUICK_INSET = 14
+
+        /** 位置传送入口图标**源图**边长（256×256 的世界图；按钮本身与相机按钮同尺寸 = [CAMERA_BTN]） */
+        private const val TELEPORT_ICON_TEX = 256
         /** 加号贴图源尺寸（48×48，用户 2026-11-20 提供） */
         private const val QUICK_ADD_TEX = 48
         /** 绑定弹窗宽 / 高（与标记弹窗同宽；高度 = 标题 + 两行输入 + 按钮行 + 底部 10px） */
@@ -1768,8 +1990,22 @@ class QuickShowcaseScreen(
          *   更小的窗口靠 [CAMERA_TOP_MARGIN] 贴顶保底、上浮距离自动变短。
          */
         private const val CAMERA_BTN = QUICK_BTN
-        /** 相机按钮与三框组顶边的间隙（配合 [CAMERA_BTN] 与 [QUICK_LIFT]，三者加起来 = 顶部 40px） */
-        private const val CAMERA_GAP = 2
+        /**
+         * 回退布局（上方并排）里相机按钮与三框组顶边的间隙。
+         *
+         * ⚠ 必须 ≥ 三个大框的悬停上浮 [LIFT]（10）+ 2px 余量 —— 否则鼠标停在精灵 / 物品框上时，
+         *   框上浮 10px 会顶进按钮下方（2026-11-26 用户实测报出；初版 2 只够按钮自己的上浮 6px）。
+         * ⚠ 1080p/尺寸 3（GUI 高 360）下三框上方只有 40px，放不下 32+12=44 ⇒ 按钮会被
+         *   [CAMERA_TOP_MARGIN] 钳到屏幕顶、仍会与上浮的框有少量重叠 —— 这是小窗口的固有限制，
+         *   那种场景本身就该优先走右侧布局（右侧放得下时不会用回退布局）。
+         */
+        private const val CAMERA_GAP = 12
+        /** 回退布局（上方并排）里相机与相册两枚按钮之间的间距 */
+        private const val GALLERY_GAP = 4
+        /** 右侧布局：按钮与物品框右缘的间隙 */
+        private const val PHOTO_RIGHT_GAP = 4
+        /** 右侧布局：相机与相册**上下**之间的间距（必须 > [QUICK_LIFT]，否则相册上浮会碰到相机） */
+        private const val PHOTO_V_GAP = 8
         /** 相机按钮距屏幕顶的最小距离（小窗口贴顶保底） */
         private const val CAMERA_TOP_MARGIN = 2
         /** 相机图标源尺寸（48×48） */

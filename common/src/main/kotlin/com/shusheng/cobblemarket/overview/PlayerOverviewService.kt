@@ -18,6 +18,7 @@ import com.shusheng.cobblemarket.platform.cobecoAvailable
 import com.shusheng.cobblemarket.platform.cobecoGetBalance
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.network.ServerPlayerEntity
+import net.minecraft.stat.Stats
 import java.util.UUID
 
 /**
@@ -66,9 +67,20 @@ object PlayerOverviewService {
         val balance = runCatching { CurrencyHandler.getBalance(player).toLong() }.getOrDefault(0L)
         val dex = FinanceService.getDexCounts(server, player.uuid)
         PlayerSnapshotState.get(server).record(
-            player.uuid, player.name.string, balance, dex.seen, dex.caught, System.currentTimeMillis()
+            player.uuid, player.name.string, balance, dex.seen, dex.caught,
+            playTimeTicks(player), System.currentTimeMillis()
         )
     }
+
+    /**
+     * **本服累计在线时长**（tick）—— 原版统计 `minecraft:play_time`，`PlayerEntity.tick()` 每 tick +1。
+     *
+     * ⚠ 读的是玩家自己的 `ServerStatHandler`（进服时从 `stats/<uuid>.json` 载入）⇒ **历史数据都在**，
+     *   不是从 1.4 版才开始记；口径是「在线 ticks」（挂机也算，与统计界面一致）。
+     * ⚠ 读失败落 -1（未知），绝不打断 tick / 总览聚合。
+     */
+    private fun playTimeTicks(player: ServerPlayerEntity): Int =
+        runCatching { player.statHandler.getStat(Stats.CUSTOM, Stats.PLAY_TIME) }.getOrDefault(-1)
 
     // ── 聚合：一次算出全服的行（界面打开时调一次、全量下发；搜索与排序在客户端本地做）──
 
@@ -149,6 +161,9 @@ object PlayerOverviewService {
             val dex = if (player != null) FinanceService.getDexCounts(server, uuid) else null
             val dexSeen = dex?.seen ?: snapshot?.dexSeen
             val dexCaught = dex?.caught ?: snapshot?.dexCaught
+            // 累计在线时长（2026-11-26）：**在线实时读 / 离线读快照** —— 与主货币余额同一条口径
+            //（离线期间这个数不会再涨，下线那一刻的快照就是真实值；-1 / null 都表示未知）
+            val playTime = if (player != null) playTimeTicks(player) else snapshot?.playTimeTicks ?: -1
 
             val loans = loansByPlayer[uuid].orEmpty()
             val (debt, creditLimit) = creditByPlayer[uuid] ?: (0L to 0L)
@@ -200,6 +215,8 @@ object PlayerOverviewService {
                 marks = peekMarks.marksFor(uuid).map {
                     PlayerMarkInfo(it.byName, it.at, it.reason.orEmpty())
                 },
+                // 累计在线时长（2026-11-26）：未知（-1）⇒ null，界面显示「—」、排序沉底
+                playTimeTicks = playTime.takeIf { it >= 0 },
             )
         }
     }

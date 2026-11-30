@@ -21,7 +21,7 @@ import java.util.UUID
  * AUCTION 与 BUY_ORDER 映射到「拍卖/求购」开关，
  * 将来若要拆成独立开关，只改客户端映射即可，不用动网络协议。
  */
-enum class CelebrationSource { MARKET, AUCTION, BUY_ORDER, STORE }
+enum class CelebrationSource { MARKET, AUCTION, BUY_ORDER, STORE, GACHA }
 
 data class PokemonCelebrationPayload(
     val speciesId: String,     // 物种资源 ID

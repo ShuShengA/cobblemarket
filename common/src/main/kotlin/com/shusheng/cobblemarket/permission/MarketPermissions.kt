@@ -131,6 +131,16 @@ object MarketPermissions {
     const val OVERVIEW = PREFIX + "overview"
 
     /**
+     * 位置传送：编辑 X 界面「位置传送」里的传送点（目的地、图标、共享冷却）。
+     *
+     * ⚠ **只用于编辑**：普通玩家使用已配置好的传送点不需要任何节点；节点持有人能改的是
+     *   「所有玩家会看到/会用到什么」，等于全服交通把关权。
+     * ⚠ **不认 OP**：判据一律 `has(player, TELEPORT)`（服主恒真），客户端按钮显隐读
+     *   `ClientPermissionCache.has`；OP 用 `/op` 可被任意传递，不能当权限。
+     */
+    const val TELEPORT = PREFIX + "teleport"
+
+    /**
      * 全部管理节点（快照、入口判定、`/market perm list` 与权限编辑界面的按钮都用它）。
      * **顺序 = 权限编辑弹窗里按钮的排列顺序**（按此顺序交替分列，每行两个）。
      *
@@ -143,18 +153,19 @@ object MarketPermissions {
      * 末尾四个是本线（1.3.0）的 RP 节点，同样两两成行：
      *   查余额｜兑换码 / 充值订单｜RP 商城（**先只读后写**，与上面那批同一习惯）。
      * 最后是 [OVERVIEW]（从 1.2.2 上浮上来的「玩家总览」）—— **有意排在最末**：
-     *   它本身就是「看全服」的重权限；且 14 个正好凑满 7 行（与 13 个同高，权限弹窗高度不变）。
+     *   它本身就是「看全服」的重权限。
+     * [TELEPORT]（2026-11-27）追加在最末：本线的新功能节点，同样两两成行。
      * 改这里的顺序会同时改掉界面按钮与 list 输出的顺序。
      *
      * ⚠ **加 / 删节点时权限弹窗的高度会跟着变**：`PermissionScreen` 的高度由本列表长度推导
-     *   （两列、每行 2 个），别再手写死高度。14 个 = 7 行 = 214 高。
+     *   （两列、每行 2 个），别再手写死高度。15 个 = 8 行 = 234 高（外部再注册 1 个仍 8 行）。
      *
      * ⚠ 原 `CONFIG`（服务器配置）节点已于 2026-09-23 删除：服务器配置改为**服主专属**，
      * 不再作为可授予的节点 —— 想放权就把对方 UUID 加进 `serverOwners`。
      */
     private val BUILTIN = listOf(
         MARKET, HISTORY, BAN, BLACKLIST, PRICE_LIMIT, AUCTION, BUY_ORDER, FINANCE, MARKET_SWITCH,
-        POINTS_CHECK, POINTS_CODE, POINTS_ORDER, POINTS_SHOP, OVERVIEW
+        POINTS_CHECK, POINTS_CODE, POINTS_ORDER, POINTS_SHOP, OVERVIEW, TELEPORT
     )
 
     /**
@@ -165,7 +176,7 @@ object MarketPermissions {
      *
      * ⚠ 显示文案由**注册方自己的 lang** 提供（`cobblemarket.perm.node.<短名>` 与 `.desc`）：
      *   语言文件按 key 全局合并，主模组不需要认识附属模组。
-     * ⚠ 目前**只有 1 个外部槽位的余量**（14 内置 + 1 外部 = 15 ⇒ 权限弹窗 8 行、高 234）。
+     * ⚠ 目前**只有 1 个外部槽位的余量**（15 内置 + 1 外部 = 16 ⇒ 权限弹窗 8 行、高 234）。
      *   再多就得给权限界面加分组 / 分页，别硬长高（见 `PermissionScreen` 的注释）。
      */
     private val externalNodes = java.util.concurrent.CopyOnWriteArrayList<String>()

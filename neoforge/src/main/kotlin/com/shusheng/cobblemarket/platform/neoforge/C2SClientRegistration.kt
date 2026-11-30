@@ -6,6 +6,26 @@ import com.shusheng.cobblemarket.permission.SavePlayerPermissionsPayload
 import com.shusheng.cobblemarket.permission.RemovePlayerPermissionsPayload
 import com.shusheng.cobblemarket.permission.RequestPermissionAuditPayload
 import com.shusheng.cobblemarket.network.RequestSpeciesRestPayload
+import com.shusheng.cobblemarket.network.RequestTeleportDataPayload
+import com.shusheng.cobblemarket.network.RequestTeleportIconsPayload
+import com.shusheng.cobblemarket.network.RequestTeleportApplicationsPayload
+import com.shusheng.cobblemarket.network.AddTeleportTabPayload
+import com.shusheng.cobblemarket.network.EditTeleportTabPayload
+import com.shusheng.cobblemarket.network.AddTeleportEntryPayload
+import com.shusheng.cobblemarket.network.AnnounceGachaShinyPayload
+import com.shusheng.cobblemarket.network.ConfirmGachaDeliveryPayload
+import com.shusheng.cobblemarket.network.SetCustomShopGachaPricePayload
+import com.shusheng.cobblemarket.network.SetCustomShopTenPullPayload
+import com.shusheng.cobblemarket.network.RequestGachaLabelsPayload
+import com.shusheng.cobblemarket.network.RequestGachaTiersPayload
+import com.shusheng.cobblemarket.network.RollGachaPayload
+import com.shusheng.cobblemarket.network.SaveGachaTiersPayload
+import com.shusheng.cobblemarket.network.ApplyTeleportPayload
+import com.shusheng.cobblemarket.network.RemoveTeleportEntryPayload
+import com.shusheng.cobblemarket.network.ReviewTeleportApplicationPayload
+import com.shusheng.cobblemarket.network.TeleportToApplicationPayload
+import com.shusheng.cobblemarket.network.UseTeleportPayload
+import com.shusheng.cobblemarket.network.SaveTeleportEntryPayload
 import com.shusheng.cobblemarket.network.AcceptPendingDeliverPayload
 import com.shusheng.cobblemarket.network.AddHeldItemBlacklistPayload
 import com.shusheng.cobblemarket.network.AddHeldItemPriceLimitPayload
@@ -248,6 +268,35 @@ fun registerClientC2S() {
         c2s(registrar, RemovePlayerPermissionsPayload.ID, RemovePlayerPermissionsPayload.CODEC)
         c2s(registrar, RequestPermissionAuditPayload.ID, RequestPermissionAuditPayload.CODEC)
         c2s(registrar, RequestSpeciesRestPayload.ID, RequestSpeciesRestPayload.CODEC)
+
+        // 位置传送（2026-11-27）：12 个 C2S，漏登记会在协商阶段直接断连
+        c2s(registrar, RequestTeleportDataPayload.ID, RequestTeleportDataPayload.CODEC)
+        c2s(registrar, RequestTeleportIconsPayload.ID, RequestTeleportIconsPayload.CODEC)
+        c2s(registrar, UseTeleportPayload.ID, UseTeleportPayload.CODEC)
+        c2s(registrar, SaveTeleportEntryPayload.ID, SaveTeleportEntryPayload.CODEC)
+        c2s(registrar, AddTeleportEntryPayload.ID, AddTeleportEntryPayload.CODEC)
+        c2s(registrar, RemoveTeleportEntryPayload.ID, RemoveTeleportEntryPayload.CODEC)
+        c2s(registrar, AddTeleportTabPayload.ID, AddTeleportTabPayload.CODEC)
+        c2s(registrar, EditTeleportTabPayload.ID, EditTeleportTabPayload.CODEC)
+        // 抽奖店奖池（2026-11-28）：3 个 C2S，同样必须登记
+        c2s(registrar, RequestGachaTiersPayload.ID, RequestGachaTiersPayload.CODEC)
+        c2s(registrar, SaveGachaTiersPayload.ID, SaveGachaTiersPayload.CODEC)
+        c2s(registrar, RequestGachaLabelsPayload.ID, RequestGachaLabelsPayload.CODEC)
+        c2s(registrar, RollGachaPayload.ID, RollGachaPayload.CODEC)
+        // 抽奖结果揭晓（触发全服闪光播报的时机）—— 2026-11-29
+        c2s(registrar, AnnounceGachaShinyPayload.ID, AnnounceGachaShinyPayload.CODEC)
+        // 抽奖展示结束 → 从待领取发放奖品 —— 2026-11-29
+        c2s(registrar, ConfirmGachaDeliveryPayload.ID, ConfirmGachaDeliveryPayload.CODEC)
+        // 抽奖店管理（2026-11-29）：修改抽奖价格 / 切换是否提供十连 —— 与其余 C2S 一样做空注册
+        c2s(registrar, SetCustomShopGachaPricePayload.ID, SetCustomShopGachaPricePayload.CODEC)
+        c2s(registrar, SetCustomShopTenPullPayload.ID, SetCustomShopTenPullPayload.CODEC)
+        // 玩家脸档案（2026-11-30）：上报自己的脸 / 按需请求某人的脸
+        c2s(registrar, com.shusheng.cobblemarket.network.ReportPlayerFacePayload.ID, com.shusheng.cobblemarket.network.ReportPlayerFacePayload.CODEC)
+        c2s(registrar, com.shusheng.cobblemarket.network.RequestPlayerFacePayload.ID, com.shusheng.cobblemarket.network.RequestPlayerFacePayload.CODEC)
+        c2s(registrar, ApplyTeleportPayload.ID, ApplyTeleportPayload.CODEC)
+        c2s(registrar, RequestTeleportApplicationsPayload.ID, RequestTeleportApplicationsPayload.CODEC)
+        c2s(registrar, ReviewTeleportApplicationPayload.ID, ReviewTeleportApplicationPayload.CODEC)
+        c2s(registrar, TeleportToApplicationPayload.ID, TeleportToApplicationPayload.CODEC)
     }
 }
 

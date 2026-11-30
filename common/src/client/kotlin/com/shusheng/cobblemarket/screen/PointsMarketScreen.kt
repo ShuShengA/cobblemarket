@@ -18,6 +18,7 @@ import com.shusheng.cobblemarket.client.CustomShopCooldownCache
 import com.shusheng.cobblemarket.client.ItemClaimFlyAnimation
 import com.shusheng.cobblemarket.client.ItemComponentsDisplay
 import com.shusheng.cobblemarket.client.PointMarketCache
+import com.shusheng.cobblemarket.client.drawShopCardIcon
 import com.shusheng.cobblemarket.client.ShopCardDiscountCache
 import com.shusheng.cobblemarket.util.FeatureCandidates
 import com.shusheng.cobblemarket.client.PointsShopCache
@@ -1666,6 +1667,12 @@ class PointsMarketScreen(
             return true
         }
 
+        // 极巨等级框**不允许空着**（2026-11-29 用户定）：空着只在失焦后露出占位符「极巨等级」，
+        // 与左边的前缀标签重复、还会被 46px 的窄框裁掉。点别处（含按钮 / 空白）前先补回 0，
+        // 0 就是 Cobblemon 的默认值（提交时空串本来也按 0 处理，这里只是把界面显示拉回一致）。
+        editDmaxField?.let { f ->
+            if (f.text.isEmpty() && !f.isMouseOver(mouseX, mouseY)) f.text = "0"
+        }
         val focusWasInput = isEditInputFocused()
         val result = super.mouseClicked(mouseX, mouseY, button)
         // 展开的列表：行是**自绘**的（要画物品图标），命中判定得自己来
@@ -3030,19 +3037,8 @@ class PointsMarketScreen(
     private fun shopDiscountPercentText(rate: Double): String =
         com.shusheng.cobblemarket.util.discountPercentTextWithSymbol(rate)
 
-    /** 画打折卡种的物品图标（紫电卡 / 金轮卡）；物品缺失时什么都不画，只是少了图标 */
-    private fun drawShopCardIcon(context: DrawContext, card: String, x: Int, y: Int, size: Int) {
-        val id = if (card == ShopCardDiscount.CARD_BLACK) "meowth_black_card" else "meowth_purple_card"
-        val item = Registries.ITEM.get(net.minecraft.util.Identifier.of("cobblemarket", id))
-        if (item == net.minecraft.item.Items.AIR) return
-        com.cobblemon.mod.common.client.render.renderScaledGuiItemIcon(
-            itemStack = ItemStack(item),
-            x = x.toDouble(),
-            y = y.toDouble(),
-            scale = size / 16.0,
-            matrixStack = context.matrices
-        )
-    }
+    // 画打折卡种图标的函数已提到公共入口（`client/ShopCardIcons.kt` 的 drawShopCardIcon，
+    // 2026-11-30 抽奖店也要画「价格优惠」行）——本文件直接调用同名公共函数。
 
     /** 预览槽：与编辑窗同位置同尺寸（右侧 3 格），但画的是**商品规格**那一只 */
     private fun renderBuyPreview(context: DrawContext, entry: ShopEntry, delta: Float) {
@@ -7298,6 +7294,11 @@ class PointsMarketScreen(
         val cached = CustomShopClaimCache.remainingOf(shopId, entry.entryId, entry.stock)
         if (cached < 0) return -1
         val next = CustomShopClaimCache.nextResetAtOf(shopId)
+        // 一次性店（新手礼包，claimHours = 0）：领过（next > 0）就永远是 0 ——
+        // 服务端永不过期，next 是首次领取时间（过去时间），不能按"到期补满配额"处理
+        if (CustomShopClaimCache.claimOnceOf(shopId)) {
+            return if (next > 0L) 0 else entry.stock
+        }
         if (next > 0L && System.currentTimeMillis() >= next) return entry.stock
         return cached
     }
@@ -7311,6 +7312,8 @@ class PointsMarketScreen(
     private fun claimHasAnything(): Boolean {
         if (!isClaimShop) return false
         val next = CustomShopClaimCache.nextResetAtOf(shopId)
+        // 一次性店（新手礼包）：领过就置灰；没领过 → 可领（next = 0）
+        if (CustomShopClaimCache.claimOnceOf(shopId)) return next <= 0L
         if (next <= 0L || System.currentTimeMillis() >= next) return true
         return CustomShopClaimCache.hasClaimable(shopId)
     }
@@ -7536,22 +7539,27 @@ class PointsMarketScreen(
         return Text.translatable("cobblemarket.points.store.field.moves", value)
     }
 
-    /** 领取店：底部按钮上方的「刷新剩余」提示（没有进行中的周期就不画） */
+    /** 领取店：底部按钮上方的「刷新剩余」提示（没有进行中的周期就不画；一次性店显示「已领取」） */
     private fun drawClaimRefreshHint(context: DrawContext) {
         if (!isClaimShop) return
         val next = CustomShopClaimCache.nextResetAtOf(shopId)
         if (next <= 0L) return
         val bg = bgRect()
-        val remain = com.shusheng.cobblemarket.util.RemainingTime.text(
-            next, "cobblemarket.points.store.claim_ready",
-            secondPrecision = false, localizedUnits = true
-        )
+        // 一次性店（新手礼包）：领过后永不过期，没有"刷新剩余"可算 ⇒ 换成「已领取」
+        val hint = if (CustomShopClaimCache.claimOnceOf(shopId)) {
+            Text.translatable("cobblemarket.points.store.claim_once_done")
+        } else {
+            val remain = com.shusheng.cobblemarket.util.RemainingTime.text(
+                next, "cobblemarket.points.store.claim_ready",
+                secondPrecision = false, localizedUnits = true
+            )
+            Text.translatable("cobblemarket.points.store.claim_refresh_in", remain)
+        }
         // 放在「领取」按钮**右侧**（不是上方 —— 上方会压到那条红色分割线，用户 2026-10-23 报）。
         // ⚠ 领取按钮 2026-10-24 改成与翻页按钮**同宽同高**（80×20）⇒ 偏移量必须跟着换。
         // ⚠ 右侧放不下英文全称时（640×360 下会压到「下一页」按钮）**改到按钮正下方居中** ——
         //   按钮行下沿到背景底边还有一段空白，是唯一不会撞到别的控件的位置。
         val buttonY = pageRowY(bg)
-        val hint = Text.translatable("cobblemarket.points.store.claim_refresh_in", remain)
         val rightX = bg.x + bg.w / 2 + PAGE_BTN_W / 2 + 8
         val rightLimit = (nextButton?.x ?: (bg.x + bg.w)) - 4
         if (rightX + textRenderer.getWidth(hint) <= rightLimit) {

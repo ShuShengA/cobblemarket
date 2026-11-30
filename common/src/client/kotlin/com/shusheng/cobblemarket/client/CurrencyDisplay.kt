@@ -291,6 +291,74 @@ fun drawAmountLine(
     return endX - x + drawCurrencyUnit(context, textRenderer, isPoints, endX, y, unitColor)
 }
 
+// ───────────────────────── 网格槽内的价格行（物品市场 / 管理端物品网格共用） ─────────────────────────
+//
+// 36px 的格子要同时放下「金额 + 货币单位」，空间只能按像素抠：
+//   内容区 = 槽宽 − 左内边距 − 右内边距；
+//   截断预算 = 内容区 − 间距 − 单位宽；
+//   整组（金额 + 间距 + 单位）在**内容区内水平居中**（短金额两边留白对称，不贴左）。
+//
+// ⚠ 1.4.0 之前预算是 19px（左 3 / 右 3 / 间距 4）。而默认字体下 `150k` 实量 23px
+//   （数字 6px、k 5px、₽ 7px、空格 4px、省略号 8px）⇒ `150k ₽` 被截成 `1… ₽`，
+//   截断后只用了 14px，右边白白空着一大截（用户 2026-11-26 报）。
+//   现在左 2 / 右 1 / 间距 2 ⇒ 预算 24px：`150k` 与 4 位数（如 `5000`）都能完整显示。
+//
+// ⚠ 右内边距不能小于 1：九宫格的右侧亮线在 `slotX + slotSize − 2`，再往外就压到边框线。
+// ⚠ 间距是**视觉**间距：物品图标走 [drawCurrencyUnit] 时内部会左收
+//   「空格 − [INLINE_CURRENCY_GAP]」，传 x 时要把那 2px 补回去 —— 否则图标会紧贴数字，
+//   与其它位置的「金额 单位」观感不一致。
+
+/** 槽内价格行内容区的左内边距（与右上角「×数量」的 2px 右边距同口径；整组居中不参与它） */
+private const val SLOT_PRICE_LEFT = 2
+/** 槽内价格行内容区的右内边距（1px = 九宫格右边框亮线之前的最小值，见上） */
+private const val SLOT_PRICE_RIGHT = 1
+/** 金额与单位之间的视觉间距（字形自带透明边，观感仍像一个空格；与物品图标的间隙一致） */
+private const val SLOT_PRICE_GAP = 2
+
+/**
+ * 画网格槽内的价格行：**「金额 + 货币单位」作为一整组在槽内水平居中**（用户 2026-11-26 指出：
+ * 短金额贴左、右边空一大截，看着不平衡）；物品货币时单位是那件物品的 3D 图标。
+ *
+ * 槽只有 36px，单位（₽ 7px / RP 字形 9px / 物品图标 12px）必须先占掉，
+ * 金额超宽走 `truncateString` 截断 + 省略号。⚠ **截断只作用于金额**（纯数字）：
+ * 单位是字形 / 图标、不参与截断 —— 截掉了就等于没标币种。截断后的整组同样居中。
+ *
+ * @param amount 已格式化的**行内缩写**金额（`formatPriceShort`）；完整价格由 tooltip 负责
+ * @param isPoints 这条挂单**自己的**币种（⚠ 不是主货币的币种，别拿 `currencyName` 判）
+ */
+fun drawGridSlotPrice(
+    context: DrawContext,
+    textRenderer: TextRenderer,
+    amount: String,
+    isPoints: Boolean,
+    slotX: Int,
+    slotY: Int,
+    slotSize: Int,
+    color: Int = 0xFFAA00,
+) {
+    val iconUnit = !isPoints && currencyUnitStack() != null
+    val unitW = currencyUnitWidth(textRenderer, isPoints)
+    val innerW = slotSize - SLOT_PRICE_LEFT - SLOT_PRICE_RIGHT
+    val budget = (innerW - SLOT_PRICE_GAP - unitW).coerceAtLeast(0)
+    val shown = com.shusheng.cobblemarket.util.TextUtil.truncateString(amount, budget)
+    val amountW = textRenderer.getWidth(shown)
+    // 金额 + 间距 + 单位 = 一整组，在「左右内边距之间」水平居中的位置起画
+    //（内边距本身不参与居中，免得整组把边框压出内缩不均；超宽时 clamp 回内边距）
+    val totalW = amountW + SLOT_PRICE_GAP + unitW
+    val startX = slotX + SLOT_PRICE_LEFT + ((innerW - totalW) / 2).coerceAtLeast(0)
+    val lineY = slotY + slotSize - 10
+    context.drawText(textRenderer, shown, startX, lineY, color, false)
+    // 物品图标：drawCurrencyUnit 会把 x 左收「空格 − INLINE_CURRENCY_GAP」——
+    //   补回去，画出来的视觉间距才真的是 SLOT_PRICE_GAP
+    val drawGap = if (iconUnit) SLOT_PRICE_GAP + (textRenderer.getWidth(" ") - INLINE_CURRENCY_GAP)
+        else SLOT_PRICE_GAP
+    drawCurrencyUnit(
+        context, textRenderer, isPoints,
+        startX + amountW + drawGap,
+        lineY, color, shadow = false
+    )
+}
+
 /**
  * 画货币物品的图标 —— **不做**「按文字行居中」的垂直偏移，给了什么 y 就画在什么 y 上。
  * 供**按钮角标**这类要自己精确对位的地方用；行内单位走 [drawCurrencyUnit]（那个自带居中偏移）。
