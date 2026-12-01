@@ -172,6 +172,38 @@ object PhotoGallery {
     }
 
     /**
+     * 当前编辑状态是否与相册索引（**磁盘上的真实状态**）完全一致（2026-12-01）。
+     *
+     * 一致时「保存」是空操作 —— 不重写图片、不重写索引（避免连点「保存」反复同步写盘、
+     * 弹「已保存」刷屏，以及非原子覆盖放大"写一半崩溃"的窗口）。
+     *
+     * ⚠ 比对对象是**索引**，不是"打开界面时的快照"：从 [com.shusheng.cobblemarket.screen.PhotoEditScreen]
+     * 改完图返回时会用**新字节**重建确认界面（初始字节已变、索引里还是旧图），
+     * 这时必须判断出"确实改了"才能保存。
+     *
+     * 比较口径与 [update] 实际会写入的字段一一对应：名字走 [displayName] 规整；
+     * 位置 / 署名先过条目自身的 `hasCoords` / `signatureUuid` 门槛；字节按大小 + SHA-256 比（不读文件）。
+     */
+    fun isUnchanged(
+        id: UUID,
+        bytes: ByteArray,
+        name: String,
+        shareLocation: Boolean,
+        width: Int,
+        height: Int,
+        signatureOn: Boolean,
+    ): Boolean {
+        val entry = load().firstOrNull { it.id == id } ?: return false
+        return entry.size == bytes.size &&
+            entry.sha256 == sha256(bytes) &&
+            entry.width == width &&
+            entry.height == height &&
+            entry.name == displayName(name) &&
+            entry.shareLocation == (shareLocation && entry.hasCoords) &&
+            entry.signatureOn == (signatureOn && entry.signatureUuid.isNotBlank())
+    }
+
+    /**
      * 读取并**校验**：哈希对不上（文件被替换 / 被改）或文件丢失 ⇒ 记为损坏并返回 null。
      * 相册显示缩略图、保存到本地、发送到聊天之前都要先过这一步。
      */

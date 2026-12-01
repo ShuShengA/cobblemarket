@@ -2,6 +2,10 @@
 
 ## 1.4.1 (in development, unreleased)
 
+### Fixes
+
+- Clicking "Save" in the album detail with no changes no longer rewrites files or shows a message
+
 ## 1.4.0 (released)
 
 ⚠ **Client and server must be upgraded together** (this version changes network payloads).

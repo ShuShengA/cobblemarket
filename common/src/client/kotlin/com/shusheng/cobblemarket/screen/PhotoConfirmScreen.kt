@@ -797,17 +797,29 @@ class PhotoConfirmScreen(
         CobbleMarketClient.playResultSound(true)
     }
 
-    /** 相册模式：把当前（可能编辑过的）照片、名字与位置开关写回相册条目 */
+    /**
+     * 相册模式：把当前（可能编辑过的）照片、名字与位置开关写回相册条目。
+     *
+     * **未修改时是空操作**（2026-12-01 用户报告）：先和相册索引比对，完全一致就只保留
+     * 按钮本身的点击音 —— 不写盘、不弹「已保存」、不播成功音，避免连点反复同步写盘（掉帧）
+     * 与非原子覆盖风险。比对对象是**索引**而不是"打开时的快照"：从编辑器改完图返回时
+     * 初始字节已变、索引里还是旧图，必须能判断出"确实改了"。
+     */
     private fun saveAlbumChanges() {
         if (sending) return
         val id = albumEntryId ?: return
         val minecraft = client ?: return
+        val name = nameField?.text.orEmpty()
+        val locationEnabled = shareLocation && captureLocation != null
         playButtonClickSound()
+        if (PhotoGallery.isUnchanged(id, photoBytes, name, locationEnabled, texW, texH, signatureOn)) {
+            return
+        }
         val ok = PhotoGallery.update(
             id,
             photoBytes,
-            nameField?.text.orEmpty(),
-            shareLocation && captureLocation != null,
+            name,
+            locationEnabled,
             texW,
             texH,
             // 署名开关写回相册（署名者身份不在这里改 —— 拍照时定下的）
