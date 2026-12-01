@@ -889,16 +889,30 @@ object AuctionNetwork {
                     return@execute
                 }
                 if (prevBidder != null && auction.currentPrice > 0 && !selfRebid) {
-                    // 退款与扣款**同币种**（同取自拍卖对象）：主货币进待领余额账本、
-                    // RP 直接到账 —— 被超越的人可能离线，creditSeller 两条路都覆盖
-                    CurrencyService.creditSeller(server, prevBidder, auction.currency, auction.currentPrice.toLong())
+                    // 退款与扣款**同币种**（同取自拍卖对象）：主货币在线自动发放（背包满/离线留账，
+                    // 离线登录自动领取）、RP 直接到账 —— 被超越的人可能离线，creditSeller 两条路都覆盖。
+                    // 返回值 = 留在待收款余额的金额（部分=在线背包满、全留=离线或背包全满），据此选文案
+                    val refundLeft = CurrencyService.creditSeller(server, prevBidder, auction.currency, auction.currentPrice.toLong())
+                    val outbidText = when {
+                        refundLeft <= 0L -> Text.translatable(
+                            "cobblemarket.auction.outbid",
+                            CurrencyService.amountText(payload.amount, auction.currency),
+                            TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny)
+                        )
+                        refundLeft < auction.currentPrice -> Text.translatable(
+                            "cobblemarket.auction.outbid_partial",
+                            CurrencyService.amountText(payload.amount, auction.currency),
+                            TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny),
+                            CurrencyService.amountText(refundLeft, auction.currency)
+                        )
+                        else -> Text.translatable(
+                            "cobblemarket.auction.outbid_pending",
+                            CurrencyService.amountText(payload.amount, auction.currency),
+                            TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny)
+                        )
+                    }.formatted(Formatting.YELLOW)
                     // 出价者离线则入队补发
-                    com.shusheng.cobblemarket.market.OfflineMessageState.notify(
-                        server, prevBidder,
-                        Text.translatable("cobblemarket.auction.outbid", CurrencyService.amountText(payload.amount, auction.currency),
-                            TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny))
-                            .formatted(Formatting.YELLOW)
-                    )
+                    com.shusheng.cobblemarket.market.OfflineMessageState.notify(server, prevBidder, outbidText)
                     // 被超越的人**在线**时补一声提示音（他多半正看着别的界面，光有聊天红字容易错过）
                     server.playerManager.getPlayer(prevBidder)?.let { sendSound(it, "auction_outbid") }
                 }
@@ -917,6 +931,20 @@ object AuctionNetwork {
                 com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
                 sendToPlayer(player, MarketResultPayload(true, Text.translatable("cobblemarket.auction.bid_placed")))
                 broadcastEvent(server, "BID", auctionToEntry(auction, server))
+                // 拍主在线 ⇒ 每次出价都通知（拍卖周期长，卖家不会一直盯着界面；2026-12-01 用户口径：
+                // 只通知在线拍主 —— 离线不补发，上线看界面 / 等结算消息即可）。
+                // 文案模板照拍主的结算通知：拍品名带色 + 金额金色（amountText）
+                server.playerManager.getPlayer(auction.sellerUuid)?.let { seller ->
+                    seller.sendMessage(
+                        Text.translatable(
+                            "cobblemarket.auction.new_bid_seller",
+                            TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny),
+                            CurrencyService.amountText(payload.amount, auction.currency)
+                        ).formatted(Formatting.GREEN),
+                        false
+                    )
+                    sendSound(seller, "auction_bid")
+                }
             }
         }
 
@@ -946,12 +974,22 @@ object AuctionNetwork {
                         .formatted(Formatting.RED)
                 )
                 if (bidder != null && bidAmount > 0) {
-                    com.shusheng.cobblemarket.market.OfflineMessageState.notify(
-                        server, bidder,
-                        Text.translatable("cobblemarket.auction.force_cancelled_bidder",
-                            TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny))
-                            .formatted(Formatting.RED)
-                    )
+                    // 退款去向按「实际到账情况」选文案（forceCancel 里 creditSeller 的结果记在拍卖上）：
+                    // RP 直接回 RP 余额；主货币全额到账 / 部分留账（背包满）/ 全留（离线或背包全满）
+                    val bidderSpecies = TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny)
+                    val refundLeft = auction.lastCreditPending
+                    val bidderText = when {
+                        auction.currency == MarketCurrency.POINTS ->
+                            Text.translatable("cobblemarket.auction.force_cancelled_bidder_points", bidderSpecies)
+                        refundLeft <= 0L ->
+                            Text.translatable("cobblemarket.auction.force_cancelled_bidder", bidderSpecies)
+                        refundLeft < bidAmount ->
+                            Text.translatable("cobblemarket.auction.force_cancelled_bidder_partial", bidderSpecies,
+                                CurrencyService.amountText(refundLeft, auction.currency))
+                        else ->
+                            Text.translatable("cobblemarket.auction.force_cancelled_bidder_pending", bidderSpecies)
+                    }.formatted(Formatting.RED)
+                    com.shusheng.cobblemarket.market.OfflineMessageState.notify(server, bidder, bidderText)
                 }
                 // 强制下架用 CANCELLED 事件：客户端立即移除，不播 1.5 秒落槌动画（管理操作要干脆）
                 broadcastEvent(server, "CANCELLED", auctionToEntry(auction, server))
@@ -1012,17 +1050,28 @@ object AuctionNetwork {
                 // 手续费走**唯一入口**（与结算实扣同源）：卖家到手 = 成交价 - 手续费，
                 // 消息里一并说明避免疑问；各算各的迟早与实扣对不上
                 val fee = com.shusheng.cobblemarket.market.auctionFeeOf(server, auction, System.currentTimeMillis())
-                com.shusheng.cobblemarket.market.OfflineMessageState.notify(
-                    server, auction.sellerUuid,
-                    // 金额 + 单位按**拍卖自己的币种**（主货币 ₽ / RP 图标）
-                    Text.translatable(
-                        "cobblemarket.auction.settled_seller",
-                        TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny),
-                        CurrencyService.amountText(auction.currentPrice.toLong(), auction.currency),
-                        CurrencyService.amountText((auction.currentPrice - fee).toLong(), auction.currency),
-                        CurrencyService.amountText(fee.toLong(), auction.currency)
-                    ).formatted(Formatting.GOLD)
-                )
+                val received = (auction.currentPrice - fee).toLong()
+                // 卖家侧实际到账情况（结算时 creditSeller 的结果记在拍卖上）：
+                // 全额到账（在线）/ 部分（背包满）/ 全留待收款（离线或背包全满，登录自动领取）
+                val sellerLeft = auction.lastCreditPending
+                val sellerSpecies = TypeTextColors.withShinyStar(auction.speciesText(), auction.shiny)
+                // 金额 + 单位按**拍卖自己的币种**（主货币 ₽ / RP 图标）
+                val priceText = CurrencyService.amountText(auction.currentPrice.toLong(), auction.currency)
+                val feeText = CurrencyService.amountText(fee.toLong(), auction.currency)
+                val sellerText = when {
+                    // RP 直接到账；主货币全额到账
+                    auction.currency == MarketCurrency.POINTS || sellerLeft <= 0L ->
+                        Text.translatable("cobblemarket.auction.settled_seller", sellerSpecies,
+                            priceText, CurrencyService.amountText(received, auction.currency), feeText)
+                    sellerLeft < received ->
+                        Text.translatable("cobblemarket.auction.settled_seller_partial", sellerSpecies,
+                            priceText, CurrencyService.amountText(received - sellerLeft, auction.currency),
+                            feeText, CurrencyService.amountText(sellerLeft, auction.currency))
+                    else ->
+                        Text.translatable("cobblemarket.auction.settled_seller_pending", sellerSpecies,
+                            priceText, CurrencyService.amountText(received, auction.currency), feeText)
+                }.formatted(Formatting.GOLD)
+                com.shusheng.cobblemarket.market.OfflineMessageState.notify(server, auction.sellerUuid, sellerText)
                 auction.currentBidderUuid?.let { winnerUuid ->
                     com.shusheng.cobblemarket.market.OfflineMessageState.notify(
                         server, winnerUuid,

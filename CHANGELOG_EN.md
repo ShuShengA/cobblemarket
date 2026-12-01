@@ -2,6 +2,11 @@
 
 ## 1.4.1 (in development, unreleased)
 
+### Changes
+
+- Market payouts are now automatic: sellers and refund recipients receive money instantly while online, and offline earnings are claimed automatically on login; amounts that do not fit your inventory stay in the pending balance for manual claiming
+- Auction owners are notified of each new bid while online
+
 ### Fixes
 
 - Clicking "Save" in the album detail with no changes no longer rewrites files or shows a message

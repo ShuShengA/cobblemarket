@@ -391,36 +391,49 @@ class BuyOrderState private constructor() : PersistentState() {
 
     /**
      * 到期自动关闭：待确认交付退回卖家，剩余冻结金退买家待领余额，条目立即移除。
-     * 任一 pending 退回失败则本次跳过（保持 OPEN 下次重试，绝不丢悬空货）。
+     * 任一 pending 退回失败：**已入队的条目先落地**（从订单出列），订单保持 OPEN，
+     * 下次重试只处理剩余的（绝不丢悬空货，也不会把已入队的货重复入队）。
      * 返回已关闭列表供调用方广播事件。
      */
     fun settleExpiredOrders(server: MinecraftServer, currentTime: Long): List<BuyOrder> {
         val due = orders.values.filter { it.isOpen() && it.expiresAt <= currentTime }
         val closed = mutableListOf<BuyOrder>()
         due.forEach { order ->
-            var allReturned = true
-            order.pendingDeliveries.forEach { pending ->
-                if (!returnPending(server, order, pending, pending.sellerUuid, pending.sellerName, ListingStatus.EXPIRED)) {
-                    allReturned = false
-                }
+            // 入队成功的条目**立即出列**：若保留在 pendingDeliveries 里，订单下次重试会
+            // 把同一批货再入队一次 ⇒ 卖家待领取出现两份 = 物品/精灵复制
+            val failed = order.pendingDeliveries.filterNot { pending ->
+                returnPending(server, order, pending, pending.sellerUuid, pending.sellerName, ListingStatus.EXPIRED)
             }
-            if (!allReturned) return@forEach
+            if (failed.isNotEmpty()) {
+                order.pendingDeliveries.clear()
+                order.pendingDeliveries.addAll(failed)
+                markDirty()
+                return@forEach
+            }
             order.pendingDeliveries.clear()
             order.status = BuyOrderStatus.CLOSED
             order.returnedAt = currentTime
-            // 退冻结金给买家：主货币进待领余额、RP **直接到账**（照结算的 creditSeller 口径，见 CurrencyService）
+            // 退冻结金给买家：主货币在线自动发放（背包满/离线留账，离线登录自动领取）、
+            // RP **直接到账**（照结算的 creditSeller 口径，见 CurrencyService）
             // ⚠ 金额含**剩余手续费冻结**（2026-10-28 起手续费由买家承担、按 maxPrice 预估冻结）
             val refund = order.frozenRemaining()
-            CurrencyService.creditSeller(server, order.buyerUuid, order.currency, refund)
+            val refundLeft = CurrencyService.creditSeller(server, order.buyerUuid, order.currency, refund)
             if (refund > 0) {
                 // 到期可能由任意玩家触发，买家多半不在线 ⇒ 走离线消息队列（金额按订单币种显示，RP 单带 RP 图标）
-                OfflineMessageState.notify(
-                    server, order.buyerUuid,
-                    Text.translatable(
-                        "cobblemarket.buy_order.expired_refunded",
-                        com.shusheng.cobblemarket.currency.CurrencyService.amountText(refund, order.currency)
-                    )
-                )
+                val refundText = CurrencyService.amountText(refund, order.currency)
+                val msg = when {
+                    // RP 直接到账；主货币全额到账（在线）
+                    order.currency == MarketCurrency.POINTS || refundLeft <= 0L ->
+                        Text.translatable("cobblemarket.buy_order.expired_refunded", refundText)
+                    refundLeft < refund ->
+                        Text.translatable(
+                            "cobblemarket.buy_order.expired_refunded_partial", refundText,
+                            CurrencyService.amountText(refundLeft, order.currency)
+                        )
+                    else ->
+                        Text.translatable("cobblemarket.buy_order.expired_refunded_pending", refundText)
+                }
+                OfflineMessageState.notify(server, order.buyerUuid, msg)
             }
             orders.remove(order.id)
             closed.add(order)
@@ -429,24 +442,33 @@ class BuyOrderState private constructor() : PersistentState() {
         return closed
     }
 
-    /** 买家主动关闭：待确认交付退回卖家，退剩余冻结金进待领余额，条目立即移除。返回是否成功。 */
-    fun closeByBuyer(server: MinecraftServer, order: BuyOrder): Boolean {
-        if (!order.isOpen()) return false
-        var allReturned = true
-        order.pendingDeliveries.forEach { pending ->
-            if (!returnPending(server, order, pending, pending.sellerUuid, pending.sellerName, ListingStatus.CANCELLED)) {
-                allReturned = false
-            }
+    /**
+     * 买家主动关闭：待确认交付退回卖家，退剩余冻结金（主货币在线自动发放、离线/背包满留待领余额），
+     * 条目立即移除。
+     *
+     * @return **留在待收款余额的金额**（0 = 全额到账）；null = 有货物退回失败
+     *   （已成功的已入队并从订单出列、订单保持 OPEN，失败的下次重试不会重复入队）。
+     */
+    fun closeByBuyer(server: MinecraftServer, order: BuyOrder): Long? {
+        if (!order.isOpen()) return null
+        // 入队成功的条目立即出列（理由同 settleExpiredOrders）：失败重试不会重复入队复制货物
+        val failed = order.pendingDeliveries.filterNot { pending ->
+            returnPending(server, order, pending, pending.sellerUuid, pending.sellerName, ListingStatus.CANCELLED)
         }
-        if (!allReturned) return false
+        if (failed.isNotEmpty()) {
+            order.pendingDeliveries.clear()
+            order.pendingDeliveries.addAll(failed)
+            markDirty()
+            return null
+        }
         order.pendingDeliveries.clear()
         order.status = BuyOrderStatus.CLOSED
         order.returnedAt = System.currentTimeMillis()
-        // 退冻结金给买家（币种从订单读，理由同上）
-        CurrencyService.creditSeller(server, order.buyerUuid, order.currency, order.frozenRemaining())
+        // 退冻结金给买家（币种从订单读，理由同上）；返回值供调用方选退款文案
+        val left = CurrencyService.creditSeller(server, order.buyerUuid, order.currency, order.frozenRemaining())
         orders.remove(order.id)
         markDirty()
-        return true
+        return left
     }
 
     /** 凑满交付后移除条目（剩余冻结金为 0，无退款；生命周期终结立即删除避免存档膨胀） */

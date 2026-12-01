@@ -72,6 +72,15 @@ data class AuctionListing(
 ) {
     fun isActive(): Boolean = status == AuctionStatus.ACTIVE
 
+    /**
+     * 本条拍卖结算时 [com.shusheng.cobblemarket.currency.CurrencyService.creditSeller] 后
+     * **留在待收款余额的金额**（瞬态、不入 NBT —— toNbt/fromNbt 都不碰它）。
+     *
+     * 结算（[AuctionState.settleExpiredAuctions] / [AuctionState.forceCancel]）与消息（AuctionNetwork）
+     * 分属两处，靠这个字段把「钱实际到没到账」传给选文案的一侧；一条拍卖只结算一次，不会串值。
+     */
+    var lastCreditPending: Long = 0L
+
     /** 通知消息 / 悬停窗用的展示名：精灵 = 主属性色名字、物品 = 稀有度色名字（均客户端语言渲染）。
      *  闪光★与下划线由调用方按场景追加（全服播报带★、通知不带），本函数只管名字本体。 */
     fun speciesText(): net.minecraft.text.Text =
@@ -239,9 +248,10 @@ class AuctionState private constructor() : PersistentState() {
             if (sold) {
                 // 手续费走**唯一入口**（按拍卖自己的币种选费率；卡片折扣/逾期翻倍只对主货币生效）
                 val fee = auctionFeeOf(server, auction, currentTime)
-                // 卖家入账：主货币进待领余额账本、RP **直接到账** —— 卖家可能离线，
-                // creditSeller 两条路都覆盖（RP 不进待领，方案「RP 收入直接到账」）
-                com.shusheng.cobblemarket.currency.CurrencyService.creditSeller(
+                // 卖家入账：主货币在线自动发放（背包满/离线留待领余额账本）、RP **直接到账** ——
+                // 卖家可能离线，creditSeller 两条路都覆盖（RP 不进待领，方案「RP 收入直接到账」）。
+                // 留在账本的金额记到拍卖上，AuctionNetwork 发成交消息时据此选文案
+                auction.lastCreditPending = com.shusheng.cobblemarket.currency.CurrencyService.creditSeller(
                     server, auction.sellerUuid, auction.currency, (auction.currentPrice - fee).toLong()
                 )
                 // RP 审计账本：买卖各一笔。两侧差额 = 卖家承担的手续费（销毁），写进详情里备查。
@@ -318,8 +328,9 @@ class AuctionState private constructor() : PersistentState() {
             return false
         }
         if (bidder != null && bidAmount > 0) {
-            // 退还出价：与扣款**同币种**（取自拍卖对象）—— 主货币进待领余额账本、RP 直接到账
-            com.shusheng.cobblemarket.currency.CurrencyService.creditSeller(
+            // 退还出价：与扣款**同币种**（取自拍卖对象）—— 主货币在线自动发放（背包满/离线留待领余额）、
+            // RP 直接到账。留在账本的金额记到拍卖上，AuctionNetwork 发通知时据此选文案
+            auction.lastCreditPending = com.shusheng.cobblemarket.currency.CurrencyService.creditSeller(
                 server, bidder, auction.currency, bidAmount.toLong()
             )
         }

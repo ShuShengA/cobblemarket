@@ -233,17 +233,9 @@ object CobbleMarket {
 				com.shusheng.cobblemarket.finance.FinanceService.onPlayerJoin(player)
 				// 持卡状态 → 实体 tag / 计分板（2026-10-29 服主自定义玩法用；下线时 tag 会丢，上线补）
 				com.shusheng.cobblemarket.finance.CardStatusSync.sync(stateServer, player)
-				val balance = state.getPendingBalance(player.uuid)
-				if (balance > 0) {
-					player.sendMessage(
-						Text.translatable("cobblemarket.cmd.login_earnings",
-							com.shusheng.cobblemarket.config.CurrencyHandler.goldAmount(balance),
-							com.shusheng.cobblemarket.config.CurrencyHandler.goldCurrencyText())
-							.formatted(Formatting.GREEN),
-						false
-					)
-				}
-				// 离线通知补发（求购单交付/接受/拒绝等；文本 JSON 反序列化后按玩家语言渲染）
+				// 离线通知补发（求购单交付/接受/拒绝等；文本 JSON 反序列化后按玩家语言渲染）。
+				// ⚠ 放在自动领取**之前**：被超价等通知里说「款项已留在待收款余额」——
+				//   先补发原因、后发「已自动存入背包」的结果，两条消息的阅读顺序才顺
 				com.shusheng.cobblemarket.market.OfflineMessageState.get(player.server)
 					.take(player.uuid)
 					.forEach { json ->
@@ -258,6 +250,42 @@ object CobbleMarket {
 							LOGGER.warn("Failed to deliver offline message to {}: {}", player.uuid, e.message)
 						}
 					}
+				// 离线期间进待收款的款项**登录自动领取**（收款自动化，玩家不再需要手动点「收款」；
+				// 「收款」按钮降级为背包满 / 发放失败时的补领入口）。
+				// 顺序沿用手动领取：先发放、按实际发放量清账、再落盘 —— 最坏重复、不丢失。
+				// ⚠ 已被 discard（正在退出）⇒ 跳过领取、待收款原样保留到下次登录：
+				//   往「数据已落盘」的旧实体背包里发钱，钱会随实体丢弃而蒸发（与 creditSeller 同款守卫）
+				val pending = if (player.isRemoved) 0L else state.getPendingBalance(player.uuid)
+				if (pending > 0) {
+					val given = try {
+						com.shusheng.cobblemarket.config.CurrencyHandler.give(player, pending)
+					} catch (e: Exception) {
+						LOGGER.warn("Login auto-claim failed for {}: {}", player.uuid, e.message)
+						0L
+					}
+					if (given > 0) {
+						state.claimPendingBalance(player.uuid, given)
+						// 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
+						com.shusheng.cobblemarket.util.PersistHelper.requestSave(stateServer)
+						// HUD 余额立即刷新（不主动推的话要等 2 秒兜底轮询）
+						com.shusheng.cobblemarket.network.BalanceNetwork.sendBalanceTo(player)
+						LOGGER.info(
+							"Login auto-claim: credited {} of {} pending to {}", given, pending, player.uuid
+						)
+					}
+					player.sendMessage(
+						(if (given >= pending)
+							Text.translatable("cobblemarket.cmd.login_earnings",
+								com.shusheng.cobblemarket.config.CurrencyHandler.goldAmount(pending),
+								com.shusheng.cobblemarket.config.CurrencyHandler.goldCurrencyText())
+						else
+							Text.translatable("cobblemarket.cmd.login_earnings_partial",
+								com.shusheng.cobblemarket.config.CurrencyHandler.goldAmount(pending - given),
+								com.shusheng.cobblemarket.config.CurrencyHandler.goldCurrencyText())
+						).formatted(Formatting.GREEN),
+						false
+					)
+				}
 			}
 		}
 

@@ -712,15 +712,24 @@ object BuyOrderNetwork {
                     return@execute
                 }
                 val refund = order.frozenRemaining()
-                if (!state.closeByBuyer(server, order)) {
+                val refundLeft = state.closeByBuyer(server, order)
+                if (refundLeft == null) {
                     sendToPlayer(player, MarketResultPayload(false, Text.translatable("cobblemarket.network.not_found")))
                     return@execute
                 }
-                sendToPlayer(
-                    player,
-                    // 退款金额按**订单自己的币种**（关掉「玩家间 RP 交易」后关单照常，退款也要显示成 RP）
-                    MarketResultPayload(true, Text.translatable("cobblemarket.buy_order.closed", CurrencyService.amountText(refund, order.currency)))
-                )
+                // 退款金额按**订单自己的币种**（关掉「玩家间 RP 交易」后关单照常，退款也要显示成 RP）；
+                // 买家本人在线操作，部分/全留只可能是背包满
+                val refundText = CurrencyService.amountText(refund, order.currency)
+                val closedMsg = when {
+                    order.currency == MarketCurrency.POINTS || refundLeft <= 0L ->
+                        Text.translatable("cobblemarket.buy_order.closed", refundText)
+                    refundLeft < refund -> Text.translatable(
+                        "cobblemarket.buy_order.closed_partial", refundText,
+                        CurrencyService.amountText(refundLeft, order.currency)
+                    )
+                    else -> Text.translatable("cobblemarket.buy_order.closed_pending", refundText)
+                }
+                sendToPlayer(player, MarketResultPayload(true, closedMsg))
                 // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
                 com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
                 broadcastEvent(server, "CLOSED", buyOrderToEntry(order, server))
@@ -744,17 +753,25 @@ object BuyOrderNetwork {
                 val pendingSellers = order.pendingDeliveries.map { it.sellerUuid }.toSet()
                 // 退款金额要在 closeByBuyer 之前算（它会把订单置为 CLOSED 并移除）
                 val forceRefund = order.frozenRemaining()
-                if (!state.closeByBuyer(server, order)) {
+                val forceRefundLeft = state.closeByBuyer(server, order)
+                if (forceRefundLeft == null) {
                     sendToPlayer(player, MarketResultPayload(false, Text.translatable("cobblemarket.network.not_found")))
                     return@execute
                 }
-                // 通知买家（冻结金已退还）与待确认交付的卖家（货物已退回）；离线则入队补发
+                // 通知买家（冻结金已退还）与待确认交付的卖家（货物已退回）；离线则入队补发。
+                // 买家是被管理员下架的，可能离线 —— 全留待收款时不写「背包满」这个原因
+                val forceRefundText = CurrencyService.amountText(forceRefund, order.currency)
+                val cancelledBuyerMsg = when {
+                    order.currency == MarketCurrency.POINTS || forceRefundLeft <= 0L ->
+                        Text.translatable("cobblemarket.buy_order.force_cancelled_buyer", forceRefundText)
+                    forceRefundLeft < forceRefund -> Text.translatable(
+                        "cobblemarket.buy_order.force_cancelled_buyer_partial", forceRefundText,
+                        CurrencyService.amountText(forceRefundLeft, order.currency)
+                    )
+                    else -> Text.translatable("cobblemarket.buy_order.force_cancelled_buyer_pending", forceRefundText)
+                }.formatted(Formatting.RED)
                 com.shusheng.cobblemarket.market.OfflineMessageState.notify(
-                    server, order.buyerUuid,
-                    Text.translatable(
-                        "cobblemarket.buy_order.force_cancelled_buyer",
-                        CurrencyService.amountText(forceRefund, order.currency)
-                    ).formatted(Formatting.RED)
+                    server, order.buyerUuid, cancelledBuyerMsg
                 )
                 pendingSellers.forEach { seller ->
                     com.shusheng.cobblemarket.market.OfflineMessageState.notify(
@@ -1168,9 +1185,11 @@ object BuyOrderNetwork {
                 val gross = pending.price.toLong() * pending.count
                 val fee = deliveryFee(server, order.buyerUuid, gross, now, order.currency)
                 val buyerPaysFee = order.feeFrozenTotal > 0L
-                // 差价退买家、货款给卖家：主货币进待领余额、RP **直接到账**（见 CurrencyService.creditSeller）。
+                // 差价退买家、货款给卖家：主货币在线自动发放（背包满/离线留账）、RP **直接到账**
+                // （见 CurrencyService.creditSeller）。
                 // ⚠ RP 不进待领账本 —— 「收款」按钮与角标只统计主货币，这正是「RP 收入直接到账」的落点
-                CurrencyService.creditSeller(server, order.buyerUuid, order.currency, unitDiff * pending.count)
+                val diffRefund = unitDiff * pending.count
+                val diffLeft = CurrencyService.creditSeller(server, order.buyerUuid, order.currency, diffRefund)
                 if (buyerPaysFee) {
                     // 从买家冻结的手续费里扣实际额（钳到 ≥0；多冻的差额随关闭/过期一起退）
                     order.feeFrozenRemaining = (order.feeFrozenRemaining - fee).coerceAtLeast(0L)
@@ -1215,16 +1234,19 @@ object BuyOrderNetwork {
                     // 新订单（手续费买家承担）：按上限预估冻结的手续费还剩一点 —— 凑满时一并退回，
                     // 否则 removeOrder 会把这份差额留在订单里直接删掉（买家白亏）。
                     if (order.feeFrozenRemaining > 0L) {
-                        CurrencyService.creditSeller(
-                            server, order.buyerUuid, order.currency, order.feeFrozenRemaining
-                        )
-                        sendToPlayer(
-                            player,
-                            MarketResultPayload(true, Text.translatable(
-                                "cobblemarket.buy_order.fee_diff_refunded",
-                                CurrencyService.amountText(order.feeFrozenRemaining, order.currency)
-                            ))
-                        )
+                        val feeFrozen = order.feeFrozenRemaining
+                        val feeLeft = CurrencyService.creditSeller(server, order.buyerUuid, order.currency, feeFrozen)
+                        val feeText = CurrencyService.amountText(feeFrozen, order.currency)
+                        val feeMsg = when {
+                            order.currency == MarketCurrency.POINTS || feeLeft <= 0L ->
+                                Text.translatable("cobblemarket.buy_order.fee_diff_refunded", feeText)
+                            feeLeft < feeFrozen -> Text.translatable(
+                                "cobblemarket.buy_order.fee_diff_refunded_partial", feeText,
+                                CurrencyService.amountText(feeLeft, order.currency)
+                            )
+                            else -> Text.translatable("cobblemarket.buy_order.fee_diff_refunded_pending", feeText)
+                        }
+                        sendToPlayer(player, MarketResultPayload(true, feeMsg))
                         order.feeFrozenRemaining = 0L
                     }
                     state.removeOrder(order.id)
@@ -1259,15 +1281,18 @@ object BuyOrderNetwork {
                 com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
                 sendToPlayer(player, MarketResultPayload(true, Text.translatable("cobblemarket.buy_order.accepted")))
                 // 成交价低于求购上限 ⇒ 差价当场退回，给买家一条明确提示（金额按订单币种，RP 单带 RP 图标）
-                val diffRefund = unitDiff * pending.count
                 if (diffRefund > 0) {
-                    sendToPlayer(
-                        player,
-                        MarketResultPayload(true, Text.translatable(
-                            "cobblemarket.buy_order.diff_refunded",
-                            CurrencyService.amountText(diffRefund, order.currency)
-                        ))
-                    )
+                    val diffText = CurrencyService.amountText(diffRefund, order.currency)
+                    val diffMsg = when {
+                        order.currency == MarketCurrency.POINTS || diffLeft <= 0L ->
+                            Text.translatable("cobblemarket.buy_order.diff_refunded", diffText)
+                        diffLeft < diffRefund -> Text.translatable(
+                            "cobblemarket.buy_order.diff_refunded_partial", diffText,
+                            CurrencyService.amountText(diffLeft, order.currency)
+                        )
+                        else -> Text.translatable("cobblemarket.buy_order.diff_refunded_pending", diffText)
+                    }
+                    sendToPlayer(player, MarketResultPayload(true, diffMsg))
                 }
                 // 买家庆祝动画：接受交付即所有权转移（货进买家待领取，精灵单固定 1 只）
                 if (order.type == BuyOrderType.POKEMON) {

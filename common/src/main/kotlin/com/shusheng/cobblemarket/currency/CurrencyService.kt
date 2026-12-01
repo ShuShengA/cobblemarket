@@ -123,10 +123,17 @@ object CurrencyService {
 
     /**
      * **卖家侧入账** —— 分两条路（方案「RP 收入直接到账」）：
-     * - 主货币：进**待领余额**（`MarketState.addPendingBalance`），背包满或玩家离线都不会丢
+     * - 主货币：先记入**待领余额**账本，玩家**在线则立即发放**（背包满/后端失败的部分留在账本），
+     *   离线则全额留在账本、**登录时自动领取**（见 `CobbleMarket` 的 JOIN 处理）
      * - RP：直接进 `PointsState`（纯数字、离线也能入），**不进待领账本**
      *
+     * **返回值 = 留在待领余额的金额**（0 = 全额已发放；= amount = 全部留账），供调用方选提示文案
+     * （部分留账只发生在「在线但背包满」，全留则是离线或背包全满）。
+     *
      * ⚠ 卖家**离线也会走到这里**（拍卖到期结算、求购过期等），所以参数是 uuid 不是 player。
+     * ⚠ 顺序是「先记账 → 再发放 → 按实际发放量清账」：最坏情况只是**重复**
+     *   （崩在发放后、清账前），绝不丢失 —— 与手动领取（CollectBalancePayload）同一口径。
+     * ⚠ 必须在服务端主线程调用（发放会写在线玩家的背包）。
      * ⚠ 也正因为分了两路，「收款」按钮与角标只统计主货币是**对**的 —— RP 早就到账了，
      * 不该在待领里再出现一次。
      */
@@ -135,13 +142,42 @@ object CurrencyService {
         playerUuid: java.util.UUID,
         currency: MarketCurrency,
         amount: Long
-    ) {
-        if (amount <= 0) return
-        when (currency) {
-            MarketCurrency.PRIMARY ->
-                com.shusheng.cobblemarket.market.MarketState.get(server).addPendingBalance(playerUuid, amount)
+    ): Long {
+        if (amount <= 0) return 0L
+        return when (currency) {
+            MarketCurrency.PRIMARY -> {
+                val state = com.shusheng.cobblemarket.market.MarketState.get(server)
+                state.addPendingBalance(playerUuid, amount)
+                // 离线（或正在退出）⇒ 全额留账，登录时自动领取
+                val player = server.playerManager.getPlayer(playerUuid)?.takeIf { !it.isRemoved }
+                    ?: return amount
+                // 发放失败按 0 处理（全额留账）—— 结算循环里一笔失败不能中断其余玩家的结算
+                val given = try {
+                    CurrencyHandler.give(player, amount)
+                } catch (e: Exception) {
+                    com.shusheng.cobblemarket.CobbleMarket.LOGGER.warn(
+                        "Auto-credit failed for {}: {}", playerUuid, e.message
+                    )
+                    0L
+                }
+                if (given > 0) state.claimPendingBalance(playerUuid, given)
+                val left = amount - given
+                if (given > 0) {
+                    com.shusheng.cobblemarket.CobbleMarket.LOGGER.info(
+                        "Auto-credited {} {} to {} ({} left pending)", given, currency, playerUuid, left
+                    )
+                }
+                if (left > 0) {
+                    // 账本有留存 ⇒ 交易后定向落盘（全额发放时账本净变化为 0，落盘由调用方流程自行负责）
+                    com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                }
+                left
+            }
 
-            MarketCurrency.POINTS -> PointsState.get(server).addBalance(playerUuid, amount)
+            MarketCurrency.POINTS -> {
+                PointsState.get(server).addBalance(playerUuid, amount)
+                0L
+            }
         }
     }
 
