@@ -1,0 +1,194 @@
+{
+  "button_click": {
+    "sounds": [
+      {
+        "name": "cobblemarket:button",
+        "stream": false
+      }
+    ]
+  },
+  "screen_close": {
+    "sounds": [
+      {
+        "name": "cobblemarket:close",
+        "stream": false
+      }
+    ]
+  },
+  "open_entry": {
+    "sounds": [
+      {
+        "name": "cobblemarket:entry",
+        "stream": false
+      }
+    ]
+  },
+  "result_success": {
+    "sounds": [
+      {
+        "name": "cobblemarket:success",
+        "stream": false
+      }
+    ]
+  },
+  "result_fail": {
+    "sounds": [
+      {
+        "name": "cobblemarket:fail",
+        "stream": false
+      }
+    ]
+  },
+  "share": {
+    "sounds": [
+      {
+        "name": "cobblemarket:share",
+        "stream": false
+      }
+    ]
+  },
+  "fail": {
+    "sounds": [
+      {
+        "name": "cobblemarket:fail",
+        "stream": false
+      }
+    ]
+  },
+  "auction_bid": {
+    "sounds": [
+      {
+        "name": "cobblemarket:auction_bid",
+        "stream": false
+      }
+    ]
+  },
+  "auction_gavel": {
+    "sounds": [
+      {
+        "name": "cobblemarket:auction_gavel",
+        "stream": false
+      }
+    ]
+  },
+  "auction_bell": {
+    "sounds": [
+      {
+        "name": "cobblemarket:auction_bell",
+        "stream": false
+      }
+    ]
+  },
+  "card_purple": {
+    "sounds": [
+      {
+        "name": "cobblemarket:card_purple",
+        "stream": false
+      }
+    ]
+  },
+  "card_black": {
+    "sounds": [
+      {
+        "name": "cobblemarket:card_black",
+        "stream": false
+      }
+    ]
+  },
+  "auction_outbid": {
+    "sounds": [
+      {
+        "name": "cobblemarket:auction_outbid",
+        "stream": false
+      }
+    ]
+  },
+  "loan_deduct": {
+    "sounds": [
+      {
+        "name": "cobblemarket:loan_deduct",
+        "stream": false
+      }
+    ]
+  },
+  "loan_overdue": {
+    "sounds": [
+      {
+        "name": "cobblemarket:loan_overdue",
+        "stream": false
+      }
+    ]
+  },
+  "market_sold": {
+    "sounds": [
+      {
+        "name": "cobblemarket:market_sold",
+        "stream": false
+      }
+    ]
+  },
+  "market_open": {
+    "sounds": [
+      {
+        "name": "cobblemarket:market_open",
+        "stream": false
+      }
+    ]
+  },
+  "market_close": {
+    "sounds": [
+      {
+        "name": "cobblemarket:market_close",
+        "stream": false
+      }
+    ]
+  },
+  "offline_reward": {
+    "sounds": [
+      {
+        "name": "cobblemarket:offline_reward",
+        "stream": false
+      }
+    ]
+  },
+  "permission_change": {
+    "sounds": [
+      {
+        "name": "cobblemarket:permission_change",
+        "stream": false
+      }
+    ]
+  },
+  "money_in": {
+    "sounds": [
+      {
+        "name": "cobblemarket:money_in",
+        "stream": false
+      }
+    ]
+  },
+  "points_in": {
+    "sounds": [
+      {
+        "name": "cobblemarket:points_in",
+        "stream": false
+      }
+    ]
+  },
+  "market_notice": {
+    "sounds": [
+      {
+        "name": "cobblemarket:notification",
+        "stream": false
+      }
+    ]
+  },
+  "camera_shutter": {
+    "sounds": [
+      {
+        "name": "cobblemarket:camera_shutter",
+        "stream": false
+      }
+    ]
+  }
+}

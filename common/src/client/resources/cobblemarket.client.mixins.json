@@ -1,0 +1,19 @@
+{
+  "required": false,
+  "package": "com.shusheng.cobblemarket.mixin.client",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ChatScreenMixin",
+    "DrawContextMixin",
+    "EntityDataTrackerAccessor",
+    "KeyboardMixin",
+    "MouseMixin",
+    "PlayerEntityMixin",
+    "PlayerEntityRendererMixin",
+    "ScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "refmap": "client-cobblemarket-common-common-refmap.json"
+}
