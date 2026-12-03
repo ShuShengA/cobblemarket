@@ -133,11 +133,16 @@ object PeekHud {
 
         val centerX = context.scaledWindowWidth / 2
         val hintY = context.scaledWindowHeight - BOTTOM_OFFSET
-        context.drawCenteredTextWithShadow(
-            client.textRenderer,
-            Text.translatable("cobblemarket.peek.exit_hint", keyName),
-            centerX, hintY, 0xFFFFFF
-        )
+        // ⚠ 按住 Alt（按钮排交互模式）时不画退出提示：部分客户端模组（如 ImmediatelyFast 的
+        //   HUD 批处理）会让先画的文字穿过按钮悬停窗，z 抬升也压不住；直接隐藏是通用修法。
+        //   松开 Alt 立即恢复；U 键在按住 Alt 时仍可用（退出键不经过 Alt 判定）。
+        if (!altUnlocked) {
+            context.drawCenteredTextWithShadow(
+                client.textRenderer,
+                Text.translatable("cobblemarket.peek.exit_hint", keyName),
+                centerX, hintY, 0xFFFFFF
+            )
+        }
 
         // 按钮排：提示正下方居中（当前 1 个：夜视）。
         // ⚠ 下方而不是上方：旁观模式没有快捷栏，屏幕底部那一段是空的（2026-11-21 用户指定）。

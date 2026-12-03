@@ -6,10 +6,15 @@
 
 - Market payouts are now automatic: sellers and refund recipients receive money instantly while online, and offline earnings are claimed automatically on login; amounts that do not fit your inventory stay in the pending balance for manual claiming
 - Auction owners are notified of each new bid while online
+- Gacha announcements now use "[shop name]" as the prefix, matching purchase and claim
+- Owner-only commands for clearing suspicious marks moved to `/market peekmarkowner clearother|clearall`
 
 ### Fixes
 
 - Clicking "Save" in the album detail with no changes no longer rewrites files or shows a message
+- Fixed a compatibility issue with certain client mods where the "press U to exit spectating" hint could show through the button tooltip in the spectating HUD (the hint is now hidden while Alt is held)
+- Fixed a server crash on NeoForge when saving permission nodes
+- Command suggestions now refresh immediately after permission changes; no rejoin needed
 
 ## 1.4.0 (released)
 

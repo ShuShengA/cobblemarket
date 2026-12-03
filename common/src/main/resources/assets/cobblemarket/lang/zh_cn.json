@@ -1862,7 +1862,7 @@
   "cobblemarket.gacha.admin.tpl_default": "默认",
   "cobblemarket.gacha.admin.tpl_none": "无",
   "cobblemarket.gacha.admin.genderless": "无性别",
-  "cobblemarket.chat.gacha_tag": "[抽奖] %s",
+  "cobblemarket.chat.gacha_tag": "[%s]",
   "cobblemarket.chat.shiny_gacha": "恭喜 %s 抽到了 %s！",
   "cobblemarket.chat.gacha_item": "恭喜 %1$s 抽到了 %2$s！",
   "cobblemarket.gacha.result_hint": "点击任意处关闭",

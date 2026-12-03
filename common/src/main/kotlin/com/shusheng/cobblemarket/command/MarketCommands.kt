@@ -609,39 +609,14 @@ object MarketCommands {
                     )
                     .then(CommandManager.literal("peekmark")
                         // 与面板同一判据：共用 overview 节点（服主恒真、不认 OP）。
-                        // ⚠ 服主（含控制台）也放行 —— 下面 clearother / clearall 是清理「死标记」的
-                        //   服主专用命令（标记者被封号 / 长期不上线时只能由服主清）
+                        // ⚠ 服主清理命令（clearother / clearall）已移到顶层 `/market peekmarkowner`
+                        //   （2026-12-03：嵌套时非服主联想会漏出）；这里只保留 clear / 标记 / 原因。
                         .requires { source ->
                             MarketPermissions.isServerOwner(source) ||
                                 source.player?.let { MarketPermissions.has(it, MarketPermissions.OVERVIEW) } == true
                         }
-                        // 仅服主：清除**某人对某目标**的标记（标记者已封号 / 不上线时用）
-                        .then(CommandManager.literal("clearother")
-                            .requires { MarketPermissions.isServerOwner(it) }
-                            .then(CommandManager.argument("player", StringArgumentType.word())
-                                .suggests(::suggestOnlinePlayerNames)
-                                .then(CommandManager.argument("marker", StringArgumentType.word())
-                                    .suggests(::suggestOnlinePlayerNames)
-                                    .executes { ctx ->
-                                        peekMarkClearOther(
-                                            ctx,
-                                            StringArgumentType.getString(ctx, "player"),
-                                            StringArgumentType.getString(ctx, "marker")
-                                        )
-                                    }
-                                )
-                            )
-                        )
-                        // 仅服主：清除**目标身上的全部标记**
-                        .then(CommandManager.literal("clearall")
-                            .requires { MarketPermissions.isServerOwner(it) }
-                            .then(CommandManager.argument("player", StringArgumentType.word())
-                                .suggests(::suggestOnlinePlayerNames)
-                                .executes { ctx ->
-                                    peekMarkClearAll(ctx, StringArgumentType.getString(ctx, "player"))
-                                }
-                            )
-                        )
+                        // 服主清理命令已移到顶层 `/market peekmarkowner`（见该节点注释）：
+                        // 嵌套在 peekmark 下时，非服主的客户端联想仍会漏出 clearother/clearall。
                         .then(CommandManager.literal("clear")
                             .then(CommandManager.argument("player", StringArgumentType.word())
                                 .suggests(::suggestOnlinePlayerNames)
@@ -662,6 +637,38 @@ object MarketCommands {
                                         StringArgumentType.getString(ctx, "player"),
                                         StringArgumentType.getString(ctx, "reason")
                                     )
+                                }
+                            )
+                        )
+                    )
+                    // 服主清理可疑标记（**顶层服主节点**）：非服主连这个父节点都不会被下发，
+                    // 避免像以前嵌在 peekmark 下时 clearother/clearall 漏进非服主的联想（2026-12-03）。
+                    .then(CommandManager.literal("peekmarkowner")
+                        .requires { MarketPermissions.isServerOwner(it) }
+                        // 清除**某人对某目标**的标记（标记者已封号 / 长期不上线时用）
+                        .then(CommandManager.literal("clearother")
+                            .requires { MarketPermissions.isServerOwner(it) }
+                            .then(CommandManager.argument("player", StringArgumentType.word())
+                                .suggests(::suggestOnlinePlayerNames)
+                                .then(CommandManager.argument("marker", StringArgumentType.word())
+                                    .suggests(::suggestOnlinePlayerNames)
+                                    .executes { ctx ->
+                                        peekMarkClearOther(
+                                            ctx,
+                                            StringArgumentType.getString(ctx, "player"),
+                                            StringArgumentType.getString(ctx, "marker")
+                                        )
+                                    }
+                                )
+                            )
+                        )
+                        // 清除**目标身上的全部标记**
+                        .then(CommandManager.literal("clearall")
+                            .requires { MarketPermissions.isServerOwner(it) }
+                            .then(CommandManager.argument("player", StringArgumentType.word())
+                                .suggests(::suggestOnlinePlayerNames)
+                                .executes { ctx ->
+                                    peekMarkClearAll(ctx, StringArgumentType.getString(ctx, "player"))
                                 }
                             )
                         )
@@ -767,7 +774,7 @@ object MarketCommands {
     }
 
     /**
-     * `/market peekmark clearother <目标> <标记者>`（**仅服主**）：
+     * `/market peekmarkowner clearother <目标> <标记者>`（**仅服主**）：
      * 清除「标记者」打在「目标」上的那一条标记 —— 标记者被封号 / 长期不上线时的清理入口。
      * 两个名字都支持离线（usercache 解析）。清完推一次面板名单给在线的执行者。
      */
@@ -777,6 +784,11 @@ object MarketCommands {
         markerName: String,
     ): Int {
         val source = context.source
+        // 二次服主校验（命令树 requires 之外的执行层兜底；防某些构建/树状态漏挡）
+        if (!MarketPermissions.isServerOwner(source)) {
+            source.sendError(Text.translatable("cobblemarket.perm.owner_only"))
+            return 0
+        }
         val target = resolveMarkTargetUuid(source, targetName) ?: run {
             source.sendError(Text.translatable("cobblemarket.command.peekmark.unknown", targetName))
             return 0
@@ -804,9 +816,14 @@ object MarketCommands {
         return 1
     }
 
-    /** `/market peekmark clearall <目标>`（**仅服主**）：清除目标身上的全部标记 */
+    /** `/market peekmarkowner clearall <目标>`（**仅服主**）：清除目标身上的全部标记 */
     private fun peekMarkClearAll(context: CommandContext<ServerCommandSource>, targetName: String): Int {
         val source = context.source
+        // 二次服主校验（执行层兜底）
+        if (!MarketPermissions.isServerOwner(source)) {
+            source.sendError(Text.translatable("cobblemarket.perm.owner_only"))
+            return 0
+        }
         val target = resolveMarkTargetUuid(source, targetName) ?: run {
             source.sendError(Text.translatable("cobblemarket.command.peekmark.unknown", targetName))
             return 0

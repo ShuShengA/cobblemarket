@@ -12,6 +12,7 @@ import com.shusheng.cobblemarket.currency.CurrencyService
 import com.shusheng.cobblemarket.platform.onPlayerJoin
 import com.shusheng.cobblemarket.platform.registerC2S
 import com.shusheng.cobblemarket.platform.registerS2CType
+import com.shusheng.cobblemarket.platform.sendPacketToPlayer
 import com.shusheng.cobblemarket.platform.sendToPlayer
 import com.shusheng.cobblemarket.util.PlayerNameText
 import com.shusheng.cobblemarket.util.RequestThrottle
@@ -395,12 +396,15 @@ object PermissionNetwork {
         //   staff 要等监视者退出再进入才能看到（2026-11-20 用户实测）。
         //   这里主动重发一遍所有在线玩家的模式：走 networkHandler（→ ClientConnection）才能经过
         //   两个 mixin —— 普通玩家收到伪装、staff 收到补发后的真实模式，授予与收回两个方向都对。
-        online.networkHandler.sendPacket(
+        sendPacketToPlayer(
+            online,
             PlayerListS2CPacket(
                 EnumSet.of(PlayerListS2CPacket.Action.UPDATE_GAME_MODE),
                 server.playerManager.playerList
             )
         )
+        // 权限可能改变命令可见性（overview 控制 peekmark 等）：重发命令树，联想立即更新，不用重进。
+        server.playerManager.sendCommandTree(online)
     }
 
     /**

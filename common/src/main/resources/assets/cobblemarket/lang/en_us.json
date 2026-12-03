@@ -1861,7 +1861,7 @@
   "cobblemarket.gacha.admin.tpl_default": "Default",
   "cobblemarket.gacha.admin.tpl_none": "None",
   "cobblemarket.gacha.admin.genderless": "Genderless",
-  "cobblemarket.chat.gacha_tag": "[Gacha] %s",
+  "cobblemarket.chat.gacha_tag": "[%s]",
   "cobblemarket.chat.shiny_gacha": "Congratulations to %s for drawing %s!",
   "cobblemarket.chat.gacha_item": "Congratulations to %1$s for drawing %2$s!",
   "cobblemarket.gacha.result_hint": "Click anywhere to close",

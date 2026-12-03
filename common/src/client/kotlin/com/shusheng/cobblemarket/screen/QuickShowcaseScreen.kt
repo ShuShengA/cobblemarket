@@ -1860,8 +1860,12 @@ class QuickShowcaseScreen(
         //   ⚠ 不能用 `setInitialFocus(field)` —— 它内部走 element.getNavigationPath()，
         //   而 TextFieldWidget 没有导航路径、返回 null ⇒ 焦点静默不生效（2026-11-17 实测复查）。
         //   直接调 AbstractParentElement.setFocused(Element) 才是真正把焦点交给它。
-        field.setFocused(true)
-        setFocused(field)
+        // ⚠ **默认不聚焦**（用户 2026-12-03 定）：输入法冲突修复类模组（IMBlocker 等）会在输入框
+        //   获得焦点时把输入法切到英文 ⇒ 按住快捷键打开弹窗时，按住的键会被当成普通字符灌进框里
+        //   （1.3.9 的 charTyped 吞字符挡不住这条路径，且 Fabric / NeoForge 都会复现）。
+        //   点输入框才开始输入 —— 点击走 mouseClicked 里的 super，会把焦点同时交给 widget 与 Screen。
+        field.setFocused(false)
+        setFocused(null)
         // 弹窗期间隐藏三个大框按钮，避免从遮罩上透出来
         pokemonBtn?.visible = false
         idCardBtn?.visible = false
