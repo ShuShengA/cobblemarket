@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.1 (in development, unreleased)
+## 1.4.1 (released)
 
 ### Changes
 
