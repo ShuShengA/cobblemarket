@@ -540,15 +540,18 @@ object GachaService {
                 continue
             }
             val stack = pick.stack ?: continue
-            val listing = buildPendingItemListing(player, stack, server)
+            // 待领取 = 交付通道：存**真实物品**（Polymer 伪装物品如 Mega 石在这里是空壳，必须先解包，
+            // 否则确认发放后玩家拿到的是没有功能的底材）；展示仍用 pick.stack 的客户端视角那份（displayNbt）。
+            val realStack = PointMarketFactory.unwrapClientFakeStack(stack, server.registryManager)
+            val listing = buildPendingItemListing(player, realStack, server, displayStack = stack)
             if (listing == null) {
                 // 连待领取条目都造不出来（栈无法编码）——**当场交付**兜底，绝不吞
                 CobbleMarket.LOGGER.warn(
                     "Gacha: cannot encode item {} for {}, delivering directly",
                     pick.itemSpec?.itemId, player.name.string
                 )
-                if (!deliverItems(player, listOf(stack.copy()))) {
-                    runCatching { player.dropItem(stack.copy(), false) }
+                if (!deliverItems(player, listOf(realStack.copy()))) {
+                    runCatching { player.dropItem(realStack.copy(), false) }
                 }
                 continue
             }
@@ -559,11 +562,18 @@ object GachaService {
         PersistHelper.requestSave(server)
     }
 
-    /** 抽奖奖品 → 一条**待领取物品条目**（终态 CANCELLED、价格 0、卖家 = 玩家本人） */
+    /**
+     * 抽奖奖品 → 一条**待领取物品条目**（终态 CANCELLED、价格 0、卖家 = 玩家本人）。
+     *
+     * [stack] 是**真实物品**（交付用）；[displayStack] 是客户端的视角栈（展示用）。
+     * 两者 id 不同时（Polymer 伪装物品）额外存一份 `displayNbt` —— 与市场 / 拍卖同一口径：
+     * 交易用真实物品，界面渲染用客户端视角。
+     */
     private fun buildPendingItemListing(
         player: ServerPlayerEntity,
         stack: ItemStack,
         server: MinecraftServer,
+        displayStack: ItemStack? = null,
     ): com.shusheng.cobblemarket.market.ItemListing? {
         if (stack.isEmpty) return null
         val nbt = runCatching { stack.encode(server.registryManager) as? NbtCompound }.getOrNull()
@@ -571,6 +581,14 @@ object GachaService {
         val itemId = runCatching {
             net.minecraft.registry.Registries.ITEM.getId(stack.item).toString()
         }.getOrNull() ?: return null
+        val displayNbt = displayStack
+            ?.takeIf { !it.isEmpty }
+            ?.takeIf {
+                runCatching {
+                    net.minecraft.registry.Registries.ITEM.getId(it.item).toString()
+                }.getOrNull() != itemId
+            }
+            ?.let { runCatching { it.encode(server.registryManager) as? NbtCompound }.getOrNull() }
         val now = System.currentTimeMillis()
         return com.shusheng.cobblemarket.market.ItemListing(
             id = java.util.UUID.randomUUID(),
@@ -582,7 +600,8 @@ object GachaService {
             price = 0,
             createdAt = now,
             expiresAt = 0L,
-            status = com.shusheng.cobblemarket.market.ListingStatus.CANCELLED
+            status = com.shusheng.cobblemarket.market.ListingStatus.CANCELLED,
+            displayNbt = displayNbt
         )
     }
 

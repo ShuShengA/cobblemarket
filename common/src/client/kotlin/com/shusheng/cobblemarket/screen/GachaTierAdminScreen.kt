@@ -296,7 +296,8 @@ class GachaTierAdminScreen(
      * 照 CobbleKit 图鉴列表的排序/搜索口径。
      */
     private val allSpeciesSorted: List<Species> by lazy {
-        com.cobblemon.mod.common.api.pokemon.PokemonSpecies.implemented.sortedWith(
+        // ⚠ 完整注册表：未实现物种也可以放进奖池（召唤时会用通用模型，2026-12-05 用户确认）
+        com.cobblemon.mod.common.api.pokemon.PokemonSpecies.species.sortedWith(
             compareBy<Species>(
                 { if (it.nationalPokedexNumber > 0) it.nationalPokedexNumber else Int.MAX_VALUE },
                 { it.name.lowercase() }

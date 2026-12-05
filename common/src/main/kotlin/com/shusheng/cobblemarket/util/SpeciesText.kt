@@ -208,7 +208,8 @@ object SpeciesText {
      */
     fun allFeatureAspects(): Map<String, List<FeatureCandidates>> {
         val out = LinkedHashMap<String, List<FeatureCandidates>>()
-        com.cobblemon.mod.common.api.pokemon.PokemonSpecies.implemented.forEach { species ->
+        // ⚠ 用**完整注册表**而不是 `implemented`：搜索/候选要能覆盖未实现物种（2026-12-05 统一口径）
+        com.cobblemon.mod.common.api.pokemon.PokemonSpecies.species.forEach { species ->
             val groups = featureGroupsFor(species)
             if (groups.isNotEmpty()) out[species.resourceIdentifier.toString()] = groups
         }
@@ -444,7 +445,9 @@ object SpeciesText {
             return if (byId != null) listOf(byId) else emptyList()
         }
         val lower = trimmed.lowercase().replace(" ", "_")
-        val all: List<Species> = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.implemented
+        // ⚠ **完整注册表**而不是 `implemented`：后者会滤掉未实现物种（玛机雅娜 / 基拉祈 / 溶食兽…），
+        //   规则（黑名单 / 价格限制 / 求购单）按 id 工作，不需要物种有模型；实测英文 id 也会被滤掉（2026-12-05）
+        val all: Collection<Species> = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.species
         // ①/② **精确命中就到此为止**：输入「鬼斯」/`mew` 就是那一个，不该再把「鬼斯通」/`Mewtwo`
         //   一起列成候选 —— 玩家打的完整名字本身就是"确定"，多列一个反而要他再点一次箭头
         all.firstOrNull { s -> s.showdownId() == lower || s.name == lower }?.let { return listOf(it) }
@@ -463,7 +466,8 @@ object SpeciesText {
         if (trimmed.isEmpty()) return null
         if (trimmed.contains(":")) return trimmed
         val lower = trimmed.lowercase().replace(" ", "_")
-        val all: List<Species> = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.implemented
+        // ⚠ 完整注册表（同 [candidatesByNameOrId]）：保证未实现物种的规则输入也能解析
+        val all: Collection<Species> = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.species
         all.firstOrNull { s ->
             s.showdownId() == lower || s.name == lower
         }?.let { return it.resourceIdentifier.toString() }

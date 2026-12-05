@@ -518,7 +518,10 @@ object GachaTierNetwork {
                         } else {
                             Text.translatable("cobblemarket.gacha.rolled", result.rewards.size)
                         }
-                        var message = rolledText.append(Text.literal(" "))
+                        // ⚠ 两句之间用**换行符**而不是空格：聊天栏宽度不够时会在空格处折行，
+                        //   第二行开头会多出一个空格（2026-12-05 用户实测）。换行符是同一聊天条目内的换行，
+                        //   第二行从行首开始，颜色仍跟随整条消息。
+                        var message = rolledText.append(Text.literal("\n"))
                             .append(Text.translatable("cobblemarket.gacha.pending_hint"))
                         message = message.formatted(Formatting.GREEN)
                         player.sendMessage(message, false)

@@ -213,7 +213,8 @@ data class BuyOrder(
      */
     private fun primaryTypeKey(): String? {
         val id = speciesId ?: return null
-        val species = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.implemented
+        // ⚠ 完整注册表：求购单可以指向未实现物种（规则按 id 工作）
+        val species = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.species
             .firstOrNull { it.resourceIdentifier.toString() == id } ?: return null
         val formAspects = if (PokemonBlacklistEntry.ALL_FORMS in aspects) emptySet() else aspects.toSet()
         return "cobblemon.type.${species.getForm(formAspects).primaryType.name.lowercase()}"

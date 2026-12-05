@@ -4,10 +4,13 @@ import net.minecraft.client.MinecraftClient
 import net.minecraft.client.gui.DrawContext
 
 /**
- * 界面进场动画（关闭动画的反向）：聊天可点击按钮（拍品名 / 查看待交付）跳转打开界面时，
- * 界面从屏幕底部整体滑入并淡入（100ms 缓动）。实现与 CloseAnimation 同款：
+ * 界面进场动画（[CloseAnimation] 的严格倒放）：聊天可点击按钮（拍品名 / 查看待交付）跳转
+ * 打开界面时，界面**从屏幕上方落下并放大**（100ms 缓动）。实现与 CloseAnimation 同款：
  * ScreenMixin 在 renderWithTooltip HEAD/TAIL 包矩阵 + 着色器颜色，整个界面
- * （含弹窗/遮罩/下层内容）作为一个整体同步滑入。
+ * （含弹窗/遮罩/下层内容）作为一个整体同步落下。
+ *
+ * ⚠ 方向必须与 [CloseAnimation] 互逆（关闭 = 缩小并缩回屏幕顶部）——
+ *   早先这里写成了「从底部滑入」，与关闭动画方向相反，看起来像从下面顶上来（2026-12-05 用户报）。
  */
 object EnterAnimation {
     const val DURATION_MS = 100L
@@ -36,7 +39,7 @@ object EnterAnimation {
         return raw * raw * (3f - 2f * raw)
     }
 
-    /** HEAD 注入：动画进行中，整体下移（起始位置在屏外一个屏高）+ 整体淡入 */
+    /** HEAD 注入：动画进行中，整体从**上方**落下并放大（[CloseAnimation] 的倒放）+ 整体淡入 */
     fun pushTransform(context: DrawContext) {
         if (!isActive()) return
         val client = MinecraftClient.getInstance()
@@ -47,8 +50,14 @@ object EnterAnimation {
             return
         }
         val h = screen.height.toFloat()
+        // 围绕屏幕中心缩放 + 从上方落下（与 CloseAnimation 同一套矩阵，参数取反）：
+        // 起点 = 缩小到 0、位于屏幕上方一个屏高；终点 = 原始大小、居中
+        val cx = screen.width / 2f
+        val cy = screen.height / 2f
         context.matrices.push()
-        context.matrices.translate(0.0, ((1f - p) * h).toDouble(), 0.0)
+        context.matrices.translate(cx.toDouble(), (cy - (1f - p) * h).toDouble(), 0.0)
+        context.matrices.scale(p, p, 1f)
+        context.matrices.translate((-cx).toDouble(), (-cy).toDouble(), 0.0)
         // 整体淡入（照庆祝动画/入口淡出的 shader color 手法：作用于背景贴图与文字）
         context.setShaderColor(p, p, p, p)
     }

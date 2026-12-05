@@ -17,6 +17,7 @@ import com.shusheng.cobblemarket.CobbleMarket
 import com.shusheng.cobblemarket.util.MoveText
 import com.shusheng.cobblemarket.util.PokemonTags
 import com.shusheng.cobblemarket.util.SpeciesText
+import net.minecraft.component.DataComponentTypes
 import net.minecraft.item.ItemStack
 import net.minecraft.nbt.NbtCompound
 import net.minecraft.nbt.StringNbtReader
@@ -55,6 +56,12 @@ object PointMarketFactory {
 
     /** 技能槽数（Cobblemon 的四个槽） */
     private const val MOVE_SLOTS = 4
+
+    /**
+     * Polymer 伪装层在物品 `custom_data` 里的键：完整真实物品 NBT 就存在它下面
+     * （`{id: "真实 id", components: {…}}`，见 Polymer 的 `PolymerItemUtils.POLYMER_STACK`）。
+     */
+    private const val POLYMER_STACK_KEY = "\$polymer:stack"
 
     // ── 精灵 ──
 
@@ -300,6 +307,33 @@ object PointMarketFactory {
             left -= n
         }
         return out
+    }
+
+    /**
+     * **Polymer 伪装物品解包**：把客户端视角的「空壳」换回服务端的真实物品。
+     *
+     * 服务端虚拟物品（如 Filament 数据包生成的 Mega 石）发给客户端时会被 Polymer 换成
+     * 「vanilla 底材 + 显示组件 + `custom_data.$polymer:stack`（完整真实物品 NBT）」。
+     * 商城上架走的是**客户端视角**，所以存档里存的是空壳 —— 图标是对的
+     *（custom_model_data 还在），但造货发放时必须解包，否则玩家拿到的是
+     * 外观一样、功能全无的底材（2026-12-04 用户报：NPC 商店的 Mega 石买了不让精灵进化）。
+     *
+     * - **只用于「发放给玩家」这一侧**：显示 / 庆祝动画 / 账本仍用客户端视角的栈
+     *   （真实物品 id 客户端不认识，编码下发会变成没图标）
+     * - 没有伪装层 / 解包失败时**原样返回**（绝不让一个好端端的物品变成空栈）
+     * - 解出来的数量以**外层拆好的栈**为准（`$polymer:stack` 是不计数的编码）
+     */
+    fun unwrapClientFakeStack(stack: ItemStack, registryManager: RegistryWrapper.WrapperLookup): ItemStack {
+        if (stack.isEmpty) return stack
+        val custom = stack.get(DataComponentTypes.CUSTOM_DATA) ?: return stack
+        val inner = runCatching { custom.copyNbt().getCompound(POLYMER_STACK_KEY) }.getOrNull()
+            ?.takeIf { !it.isEmpty } ?: return stack
+        val realNbt = inner.copy()
+        realNbt.putInt("count", 1)
+        val real = runCatching { ItemStack.fromNbtOrEmpty(registryManager, realNbt) }.getOrNull()
+            ?.takeIf { !it.isEmpty } ?: return stack
+        real.count = stack.count
+        return real
     }
 
     /** SNBT 串 → 物品栈（携带物用）。解析失败返回 null，**不抛异常** */

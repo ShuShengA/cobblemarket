@@ -729,13 +729,18 @@ object PointMarketService {
         } else {
             null
         }
-        val items = if (entry.kind == ShopEntry.KIND_ITEM) {
+        // 客户端视角的「造货结果」：显示 / 庆祝动画 / 账本都用这一份。
+        // 商品规格存的就是客户端上架时发来的那份（Polymer 伪装物品在这里是**空壳**，属正常现象）。
+        val displayItems = if (entry.kind == ShopEntry.KIND_ITEM) {
             val spec = entry.item ?: return PointMarketBuyResult.Failure(PointMarketError.BAD_SPEC)
             PointMarketFactory.createItems(spec, amount, server.registryManager)
                 ?: return PointMarketBuyResult.Failure(PointMarketError.GENERATE_FAILED)
         } else {
             emptyList()
         }
+        // 交付给玩家的必须是**真实物品**：Polymer 伪装物品（如部分模组的 Mega 石）在客户端视角里
+        // 只是「vanilla 底材 + 显示组件」，不解包的话买到的就是外观一样、功能全无的空壳（2026-12-04）。
+        val items = displayItems.map { PointMarketFactory.unwrapClientFakeStack(it, server.registryManager) }
 
         // ── 收件空间：**必须在扣款之前**（用户 2026-09-20 拍板：宁可拒绝，绝不丢玩家东西）──
         if (pokemon != null && !hasPokemonSpace(player)) {
@@ -752,13 +757,12 @@ object PointMarketService {
             return PointMarketBuyResult.Failure(PointMarketError.NOT_ENOUGH_FUNDS)
         }
 
-        // ⚠ **交付之前先留一份副本**：`deliverItems` 里的 `insertStack` 是"转移"语义 ——
-        //   栈塞进背包后**原对象就空了**（它自己就是用 `stack.isEmpty` 判断塞没塞完的）。
-        //   而调用方还要拿这些实物去发庆祝动画（见 [PointMarketBuyResult.Success] 的 `items`），
-        //   之前直接把它们交出去 ⇒ 拿到手的全是**空栈** ⇒ `ItemStack.encode` 对空栈抛异常 ⇒
-        //   动画静默消失（2026-09-26 服务端日志抓到的 `Cannot encode empty ItemStack`）。
-        //   与 memory 里"参考栈必须 copy，活引用会被扣空"是同一个坑。
-        val deliveredItems = items.map { it.copy() }
+        // ⚠ 交给调用方的是**客户端视角的副本**（`displayItems`），不是交付用的 `items`：
+        //   ① `deliverItems` 里的 `insertStack` 是"转移"语义 —— 栈塞进背包后原对象就空了
+        //      （之前直接交出去 ⇒ 拿到手全是空栈 ⇒ `ItemStack.encode` 抛异常 ⇒ 庆祝动画静默消失，
+        //      2026-09-26 服务端日志抓到的 `Cannot encode empty ItemStack`）；displayItems 不参与交付，天然安全
+        //   ② 真实物品 id 客户端不认识，庆祝动画 / 账本得用客户端视角那份才画得出来
+        val deliveredItems = displayItems.map { it.copy() }
 
         val delivered = if (pokemon != null) {
             // Party.add 在队伍满时会自动转入 PC，返回 false = 两边都满
@@ -988,7 +992,10 @@ object PointMarketService {
     /** 领取物品：最多 [count] 件；只放得下多少算多少（剩余留在店里） */
     private fun deliverClaimItems(server: MinecraftServer, player: ServerPlayerEntity, entry: ShopEntry, count: Int): Int {
         val spec = entry.item ?: return 0
-        val stacks = PointMarketFactory.createItems(spec, count, server.registryManager) ?: return 0
+        // 领取 = 发放给玩家：Polymer 伪装物品（如 Mega 石）必须解包成真实物品再进背包（2026-12-04）
+        val stacks = PointMarketFactory.createItems(spec, count, server.registryManager)
+            ?.map { PointMarketFactory.unwrapClientFakeStack(it, server.registryManager) }
+            ?: return 0
         var delivered = 0
         for (stack in stacks) {
             val before = stack.count

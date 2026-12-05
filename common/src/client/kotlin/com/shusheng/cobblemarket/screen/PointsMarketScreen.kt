@@ -355,7 +355,8 @@ class PointsMarketScreen(
      */
     private fun startCloseAnimation(slot: Int, onEnd: () -> Unit) {
         val layout = gridLayout(bgRect())
-        val pageCell = slot - (currentPage - 1) * PointShopState.POINTS_SHOP_PAGE_SIZE
+        // ⚠ 用**当前屏幕上**的格子位置（搜索模式下是结果列表里的位置），不能用存储序号反推 —— 见 [pageCellOf]
+        val pageCell = pageCellOf(slot).coerceIn(0, layout.cols * layout.rows - 1)
         dialogAnimFrom = intArrayOf(editDialogX(), editDialogY(), editDialogW(), editDialogHeight())
         dialogAnimTo = intArrayOf(layout.cellX(pageCell), layout.cellY(pageCell), layout.cell, layout.cell)
         dialogAnimClosing = true
@@ -365,12 +366,26 @@ class PointsMarketScreen(
     }
 
     /**
+     * 全局序号 → **当前屏幕上**的页内格子下标（开窗 / 关窗动画的起点 / 终点用）。
+     *
+     * ⚠ 搜索模式**不能**用「序号 − 当前页偏移」：屏幕上显示的是**搜索结果的第 N 格**，
+     * 与它的存储序号无关。用序号算出来的是「搜索之前」的位置 —— 搜出来的第一格可能对应
+     * 原来的第 12 格（动画从原位置长出来）；原条目在第二页时序号 ≥ 一页的格数，
+     * 甚至会越出网格、看起来像「从下方冒出来」（2026-12-05 用户实测）。
+     * 返回 -1 = 这条当前不在屏幕上（调用方钳进网格）。
+     */
+    private fun pageCellOf(slot: Int): Int =
+        if (searchMode) searchResults.indexOfFirst { it.index == slot }
+        else slot - (currentPage - 1) * PointShopState.POINTS_SHOP_PAGE_SIZE
+
+    /**
      * 记录展开起点并启动动画。**从格子点开时调**（起点 = 那个格子的 1.15 倍态）。
      * @param slot 被点的格子**全局序号**
      */
     private fun startDialogAnim(slot: Int) {
         val layout = gridLayout(bgRect())
-        val pageCell = slot - (currentPage - 1) * PointShopState.POINTS_SHOP_PAGE_SIZE
+        // ⚠ 同 [startCloseAnimation]：搜索模式下起点是**结果列表里的格子**，不是存储序号反推的位置
+        val pageCell = pageCellOf(slot).coerceIn(0, layout.cols * layout.rows - 1)
         val size = layout.cell
         // 与悬停放大同一份算法（drawShopCell 里的 grow）：两边各外扩一半 ⇒ 放大后仍居中于原格子
         val grow = ((size * HOVER_SCALE) - size).roundToInt() / 2
@@ -5404,10 +5419,10 @@ class PointsMarketScreen(
     /**
      * 小手按钮：取**主手那件**当商品（组件一起提取）。
      *
-     * ⚠⭐ 走 [ItemRuleComponents.extractFullSpec]（**完整组件**）—— 与列表选中候选那条路
-     *（[selectOption] 的 `OPT_ITEM` 分支，走**白名单**）**有意不是一套**（2026-10-02 用户拍板）：
-     * 小手 = **复制服主手上那件**（要一模一样，含模组自定义的插件 / 升级数据）；
-     * 候选 = 凭空造一件**全新**的（附魔书 / 招式学习器，本来就只有白名单那几个组件）。
+     * ⚠⭐ 走 [ItemRuleComponents.extractFullSpec]（**完整组件**）—— 商城卖的是**实物**，
+     * 要一模一样地复制服主手上那件（含模组自定义的插件 / 升级数据、Polymer 伪装层）。
+     * 列表选中候选（[selectOption] 的 `OPT_ITEM` 分支）2026-12-04 起也统一走完整组件
+     *（此前它是规则条目的白名单口径，会把模组自定义组件丢掉）。
      */
     private fun pickHeldItemAsShopEntry() {
         val stack = client?.player?.mainHandStack ?: return
@@ -5786,10 +5801,11 @@ class PointsMarketScreen(
             }
 
             OPT_ITEM -> {
-                // 候选自带重建好的物品栈（见 [buildItemCandidates]），走**白名单**提取 ——
-                // ⚠ 与「小手」（[pickHeldItemAsShopEntry]，**完整组件**）**有意不是一套**（2026-10-02）：
-                //   候选是凭空构造的全新物品（附魔书 / 招式学习器），本来就只有白名单那几个组件；
-                //   小手要完整复制手上那件，见那边的注释
+                // 候选自带重建好的物品栈（见 [buildItemCandidates]），与「小手」统一走**完整组件**提取 ——
+                // 商城卖的是**实物**：漏掉任何一个组件，买家拿到的就不是原来那件（2026-10-02 用户拍板）。
+                // ⚠ 早先这里走的是规则条目那套**白名单**，会把模组自定义组件（Polymer 伪装物品真实的
+                //   `$polymer:stack`、插件 / 升级数据等）一起丢掉 —— 2026-12-04 排查 Mega 石问题时统一
+                //   （候选里 TM / 附魔书的栈本来就只有白名单组件，改成完整提取结果等价）
                 optionListItems.firstOrNull { it.value == value }?.let { opt ->
                     val stack = opt.stack ?: return@let
                     val lookup = client?.world?.registryManager ?: return@let
@@ -5799,8 +5815,8 @@ class PointsMarketScreen(
                         //   （招式学习器 / 附魔书）在栈里只有「招式学习器」四个字，
                         //   回填进搜索框就看不出选的到底是哪个招式 / 哪条附魔了
                         opt.label,
-                        // 同上：实物语义，磨损跟着商品走
-                        ItemRuleComponents.extractSpec(stack, lookup, includeDamage = true)
+                        // 实物语义：完整复制候选项（含模组自定义组件）
+                        ItemRuleComponents.extractFullSpec(stack, lookup)
                     )
                     setItemSearchText(editItemName)
                     // ⚠ 不用自己刷标签：`selectOption` 结尾的 [closeOptionList] 会统一刷

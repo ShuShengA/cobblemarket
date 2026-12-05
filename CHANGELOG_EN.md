@@ -15,6 +15,8 @@
 - Fixed a compatibility issue with certain client mods where the "press U to exit spectating" hint could show through the button tooltip in the spectating HUD (the hint is now hidden while Alt is held)
 - Fixed a server crash on NeoForge when saving permission nodes
 - Command suggestions now refresh immediately after permission changes; no rejoin needed
+- Fixed the buy/edit dialog open and close animations starting from the pre-search cell position in custom NPC shops
+- Fixed species search and candidate lists only including implemented species
 
 ## 1.4.0 (released)
 

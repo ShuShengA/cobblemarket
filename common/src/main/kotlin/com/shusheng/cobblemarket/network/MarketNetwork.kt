@@ -1784,7 +1784,9 @@ fun localizeSpeciesQuery(raw: String): String {
     //   服务端按 `|` 拆开做「任一命中」。
     //   全 ASCII 输入直接透传（英文名/资源 id 搜索照旧）；一个都没命中时也透传原文，
     //   服务端还有按物种名包含匹配兜底。
-    val ids = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.implemented
+    // ⚠ **完整注册表**而不是 `implemented`：未实现物种（玛机雅娜 / 基拉祈…）也可能被上架 / 求购，
+    //   中文名搜索必须能映射到它们的 id（2026-12-05 统一口径）
+    val ids = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.species
         .filter { it.translatedName.string.contains(q) }
         .map { it.resourceIdentifier.path }
     // ⚠ **原文必须一并带上**：服务端还要拿这些 token 匹配**卖家名**（同一个搜索框既搜精灵也搜玩家），

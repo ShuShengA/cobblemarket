@@ -276,6 +276,11 @@ class ItemMarketState private constructor() : PersistentState() {
                     return@forEach
                 }
                 rebuilt.count = listing.count
+                // ⚠ **不要**在这里解 Polymer 伪装（`$polymer:stack`）：本函数同时服务市场 / 拍卖的
+                //   待领取退回，那些 `itemNbt` 可能来自**不可信来源**（如旧客户端走 slot=-1 的挂单 NBT）。
+                //   在领取时解包 = 把客户端塞进来的伪装箱洗成里面的任意真实物品（凭空造物的口子）。
+                //   商店商品的解包只在**自己的发放路径**做（规格是持 `points.shop` 的管理员写的，
+                //   在信任边界内）——见 `PointMarketFactory.unwrapClientFakeStack` 的注释。
                 insertIntoMain(player, rebuilt)
                 if (rebuilt.isEmpty) {
                     returned++

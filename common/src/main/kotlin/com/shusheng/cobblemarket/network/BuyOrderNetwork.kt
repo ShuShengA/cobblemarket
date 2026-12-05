@@ -1452,7 +1452,8 @@ object BuyOrderNetwork {
     }
 
     private fun resolvedSpeciesKey(resolvedSpeciesId: String): String? {
-        val species = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.implemented
+        // ⚠ 完整注册表：未实现物种的求购单也要能解析出显示名（规则按 id 工作）
+        val species = com.cobblemon.mod.common.api.pokemon.PokemonSpecies.species
             .firstOrNull { it.resourceIdentifier.toString() == resolvedSpeciesId }
         if (species == null) {
             CobbleMarket.LOGGER.warn("Resolved species {} not found in registry", resolvedSpeciesId)
