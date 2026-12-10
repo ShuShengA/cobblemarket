@@ -864,8 +864,9 @@ object GachaService {
                 ).formatted(Formatting.BLUE)
             } else {
                 val stack = pick.stack ?: continue
-                // 物品行：「物品名 ×N」拼在同一个参数里（名字黄色、×N 陪衬不设色）
-                val shown = Text.literal("").append(stack.name.copy().formatted(Formatting.YELLOW))
+                // 物品行：「[物品名] ×N」——名字走「分享」同一套可悬停（灰方括号 + 稀有度色 +
+                // `/cobblemarket share <id>` 识别指令），×N 陪衬不设色（吃行色）
+                val shown = Text.literal("").append(ShareNetwork.hoverableItemName(player, stack))
                 if (stack.count > 1) shown.append(Text.literal(" ×${stack.count}"))
                 Text.translatable("cobblemarket.chat.gacha_item", playerName, shown)
                     .formatted(Formatting.BLUE)

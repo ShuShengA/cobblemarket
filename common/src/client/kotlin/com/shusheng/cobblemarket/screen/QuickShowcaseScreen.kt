@@ -1069,9 +1069,24 @@ class QuickShowcaseScreen(
                 if (markPromptTarget != null) closeMarkPrompt()
             }
         }
+        // 首次名单到达（= 本次打开界面的第一份）：若自己正监视某位玩家，把列表停在他那一行附近
+        // —— 大名单里不用每次重新往下滚（2026-12-08 用户要求）。
+        // ⚠ 只在**首次**到达时定位：之后 2 秒轮询不再拉回，玩家自己滚去看别人时不会被跳走。
+        val firstLoad = !peekTargetsLoadState.everLoaded
         peekTargets = payload.entries
         peekTargetsLoadState.markLoaded()
         peekTargetScroll = peekTargetScroll.coerceIn(0, maxOf(0, peekTargets.size - peekPanelRows()))
+        if (firstLoad) {
+            val watching = PeekHud.targetUuid
+            val idx = watching?.let { uuid -> peekTargets.indexOfFirst { it.uuid == uuid } } ?: -1
+            val rows = peekPanelRows()
+            // 目标行不在当前视口内才滚（前几行本来就看得见，别白动）；居中显示，
+            // 上下都能看到邻近玩家，方便直接切换监视目标
+            if (idx >= 0 && (idx < peekTargetScroll || idx >= peekTargetScroll + rows)) {
+                peekTargetScroll = (idx - rows / 2)
+                    .coerceIn(0, maxOf(0, peekTargets.size - rows))
+            }
+        }
         // 名单换了 = 滚动条内容换了：把拖动状态一并复位（否则会留个"半拖"）
         peekTargetScrollBar.cancel()
         // 右键选中 / 输入弹窗对应的玩家如果下线了，一并清掉

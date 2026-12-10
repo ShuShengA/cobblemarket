@@ -201,7 +201,7 @@ class PhotoGalleryScreen(
                 context,
                 Text.translatable(
                     "cobblemarket.photo.gallery_folder_path",
-                    "config/cobblemarket/gallery"
+                    PhotoGallery.displayPath()
                 ),
                 mouseX, mouseY
             )

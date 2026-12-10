@@ -2,6 +2,15 @@
 
 ## 1.4.2 (in development, unreleased)
 
+### Changes
+
+- Playtime is now always displayed in hours and minutes instead of days
+- The local photo album is now stored per account UUID, so multiple accounts sharing one client no longer mix their photos; existing photos migrate to the first account that opens the album after upgrading
+
+### Fixes
+
+- Fixed item names in item gacha announcements not being hoverable in chat
+
 ## 1.4.1 (released)
 
 ### Changes

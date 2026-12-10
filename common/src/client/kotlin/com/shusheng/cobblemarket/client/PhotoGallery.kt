@@ -17,7 +17,8 @@ import java.util.UUID
  *
  * ## 只认索引、不扫描目录（用户 2026-11-25 要求「拒收塞进来的图片，连同名替换」）
  *
- * - 目录 `config/cobblemarket/gallery/`，图片文件名 = `<id>.jpg`（id 是模组生成的 UUID）
+ * - 目录 `config/cobblemarket/gallery/<账号 uuid>/`（2026-12-08 起按账号分层，见 [dir]），
+ *   图片文件名 = `<id>.jpg`（id 是模组生成的 UUID）
  * - `gallery.json` 索引记录每张照片的 **SHA-256 / 字节数 / 尺寸 / 名字 / 拍摄时间 / 坐标**
  * - **没有索引条目的文件一律忽略**（把外部图片放进目录不会出现在相册里）
  * - 读取时校验 SHA-256：**同名替换会被认出来**，按「损坏」剔除（不显示、不可分享）
@@ -64,7 +65,75 @@ object PhotoGallery {
 
     private val gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
 
-    private fun dir(): File = configDir().resolve("cobblemarket/gallery").toFile()
+    /**
+     * 当前账号的相册目录（2026-12-08：按账号 UUID 分层）。
+     *
+     * 同一客户端可能存在多个正版账号（启动器切换账号后共用同一个配置目录）——
+     * 不分层时两个账号的照片会混在同一份相册里。现在按**客户端会话 UUID**（`session.uuidOrNull`，
+     * 拿不到时退回当前玩家 UUID）分子目录：`gallery/<uuid>/`。
+     *
+     * ⚠ 用**会话** UUID 而不是服务器玩家 UUID：同一账号进正版服 / 离线服相册是同一份
+     *   （离线服给的是离线 UUID，按它分会把同一账号拆成两份相册）。
+     *
+     * 旧版本（≤1.4.1）的相册直接放在 `gallery/` 根目录：首次访问且当前账号目录不存在时，
+     * 把根目录的 `gallery.json` 与照片**整体移动**到当前账号目录（对多账号玩家 = 归给
+     * 升级后第一个打开相册的账号 —— 旧数据没有账号信息，只能这样）。
+     */
+    private var accountDirCache: File? = null
+
+    private fun dir(): File {
+        accountDirCache?.let { return it }
+        val root = configDir().resolve("cobblemarket/gallery").toFile()
+        val uuid = currentAccountUuid()
+        val target = if (uuid != null) File(root, uuid.toString()) else root
+        if (uuid != null) migrateLegacyGallery(root, target)
+        accountDirCache = target
+        return target
+    }
+
+    /** 客户端会话 UUID（启动器当前登录的账号）；拿不到时退回当前玩家 UUID，再不行 null */
+    private fun currentAccountUuid(): UUID? {
+        val client = MinecraftClient.getInstance()
+        return runCatching { client.session.uuidOrNull }.getOrNull() ?: client.player?.uuid
+    }
+
+    /**
+     * 旧版根目录相册 → 当前账号子目录（移动文件；幂等：目标目录已存在就直接跳过）。
+     * ⚠ 只搬根目录下的 `gallery.json` 与 `.jpg/.png` 文件，**不碰**其它账号的子目录。
+     */
+    private fun migrateLegacyGallery(root: File, target: File) {
+        if (target.exists()) return
+        val legacyIndex = File(root, "gallery.json")
+        val legacyPhotos = root.listFiles { f ->
+            f.isFile && (f.name.endsWith(".jpg") || f.name.endsWith(".png"))
+        }.orEmpty()
+        if (!legacyIndex.isFile && legacyPhotos.isEmpty()) return
+        runCatching {
+            target.mkdirs()
+            if (legacyIndex.isFile) moveFile(legacyIndex, File(target, legacyIndex.name))
+            legacyPhotos.forEach { moveFile(it, File(target, it.name)) }
+        }.onFailure {
+            CobbleMarketClient.LOGGER.warn("Failed to migrate legacy photo gallery into account folder", it)
+        }
+    }
+
+    /** 优先 rename（同盘原子）；失败退回 copy + delete */
+    private fun moveFile(from: File, to: File): Boolean {
+        if (from.renameTo(to)) return true
+        return runCatching {
+            from.copyTo(to, overwrite = true)
+            from.delete()
+        }.isSuccess
+    }
+
+    /** 相册目录的展示路径（相对游戏目录；相册界面 info 悬停用，2026-12-08 起带账号子目录） */
+    fun displayPath(): String {
+        val root = configDir().resolve("cobblemarket/gallery")
+        val current = dir()
+        return if (current == root.toFile()) "config/cobblemarket/gallery"
+        else "config/cobblemarket/gallery/${current.name}"
+    }
+
     private fun indexFile(): File = File(dir(), "gallery.json")
 
     /** 索引条目（新→旧）；第一次访问时读盘 */

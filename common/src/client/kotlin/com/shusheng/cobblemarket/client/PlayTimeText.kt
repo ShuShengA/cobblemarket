@@ -8,7 +8,8 @@ import net.minecraft.text.Text
  * 数据 = **原版统计** `minecraft:play_time`（tick，每个服务端 tick +1 = 20/秒）——
  * 进服时由 `ServerStatHandler` 从 `stats/<uuid>.json` 载入 ⇒ **历史数据都在**，不是某个版本才开始记。
  *
- * - [full]：悬停窗用 —— 天 / 小时 / 分
+ * - [full]：悬停窗用 —— 小时 / 分（**不用「天」**：用户 2026-12-06 要求统一按小时显示，
+ *   如 3 天 = 72 小时，避免被误读成「几天前加入游戏」）
  * - [compact]：总览行右侧「当前排序字段的值」用 —— 小时 / 分钟（一行放得下）
  *
  * ⚠ **「游戏时长」标签是绿色**（与「在线」同色，用户 2026-11-27 要求）；分隔冒号与数值不设色
@@ -30,16 +31,22 @@ object PlayTimeText {
             .append(Text.translatable("cobblemarket.playtime.separator"))
             .append(value)
 
-    /** 悬停窗的完整格式：≥1 天 → `X 天 Y 小时`；≥1 小时 → `X 小时 Y 分`；不足 1 小时 → `X 分钟` */
+    /** 悬停窗的完整格式：≥1 小时 → `X 小时 Y 分`（整点只显示小时，小时数带千分位）；不足 1 小时 → `X 分钟` */
     fun full(ticks: Int): Text {
         val totalMinutes = ticks.coerceAtLeast(0) / (20 * 60)
-        val days = totalMinutes / (24 * 60)
-        val hours = totalMinutes % (24 * 60) / 60
+        val hours = totalMinutes / 60
         val minutes = totalMinutes % 60
         return labelLine(
             when {
-                days > 0 -> Text.translatable("cobblemarket.playtime.days", days.toString(), hours.toString())
-                hours > 0 -> Text.translatable("cobblemarket.playtime.hours", hours.toString(), minutes.toString())
+                hours > 0 && minutes > 0 -> Text.translatable(
+                    "cobblemarket.playtime.hours",
+                    formatPriceLong(hours.toLong()),
+                    minutes.toString()
+                )
+                hours > 0 -> Text.translatable(
+                    "cobblemarket.playtime.hours_only",
+                    formatPriceLong(hours.toLong())
+                )
                 else -> Text.translatable("cobblemarket.playtime.minutes", minutes.toString())
             }
         )

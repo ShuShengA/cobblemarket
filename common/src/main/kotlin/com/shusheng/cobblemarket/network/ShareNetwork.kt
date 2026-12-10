@@ -248,6 +248,47 @@ object ShareNetwork {
             }
     }
 
+    /**
+     * **系统播报**（抽奖物品等）用的可悬停物品名：名字本体照物品分享那套（灰色 `[]` + 稀有度色），
+     * 大图快照按 [cachePreview] 同一套登记 —— 鼠标停上去由客户端自绘大图 + 原版物品悬停窗，
+     * 与物品分享播报完全同源（与 [hoverablePokemonName] 对称）。
+     *
+     * 名字上挂的 `/cobblemarket share <id>` 与分享一致：**只用来让 `ChatObjectPreview` 认出对象**，
+     * 点击是空分支（点了没反应）。
+     */
+    fun hoverableItemName(player: ServerPlayerEntity, stack: ItemStack): Text {
+        val shareId = UUID.randomUUID()
+        cachePreview(
+            shareId,
+            ObjectPreviewPayload(
+                id = shareId.toString(),
+                isPokemon = false,
+                speciesId = "",
+                aspects = emptyList(),
+                shiny = false,
+                heldItemNbt = null,
+                itemId = Registries.ITEM.getId(stack.item).toString(),
+                // 系统播报的物品是**服务端生成**的，没有 Polymer 客户端视角问题，直接编码整栈 NBT
+                itemNbt = encodeStack(stack, player.serverWorld.registryManager),
+                itemComponentsSpec = null,
+                count = stack.count,
+                isShare = true
+            )
+        )
+        // 物品名走稀有度色（= 物品栏悬停的名字颜色），外面套灰色 `[]` —— 与 itemShareMessage 同款
+        val nameText = Text.literal("")
+            .append(Text.literal("[").formatted(Formatting.GRAY))
+            .append(
+                ItemNameText.rarityColoredName(stack)
+                    ?: Text.translatable(stack.item.translationKey)
+            )
+            .append(Text.literal("]").formatted(Formatting.GRAY))
+        return Text.literal("").append(nameText)
+            .styled {
+                it.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cobblemarket share $shareId"))
+            }
+    }
+
     /** 物品分享：按槽位定位到背包主栏里的那个栈（越界/空栈一律丢弃；槽位号来自客户端，必须先校验范围） */
     private fun itemShareMessage(
         player: ServerPlayerEntity,
