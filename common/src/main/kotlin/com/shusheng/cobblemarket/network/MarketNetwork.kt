@@ -3471,7 +3471,7 @@ object MarketNetwork {
                 if (!canFitInInventory(player, stack)) {
                     sendToPlayer(
                         player,
-                        MarketResultPayload(false, Text.translatable("cobblemarket.network.inventory_full"))
+                        MarketResultPayload(false, Text.translatable("cobblemarket.network.inventory_full_buy"))
                     )
                     return@execute
                 }
@@ -3563,7 +3563,7 @@ object MarketNetwork {
                     }
                     sendToPlayer(
                         player,
-                        MarketResultPayload(false, Text.translatable("cobblemarket.network.inventory_full"))
+                        MarketResultPayload(false, Text.translatable("cobblemarket.network.inventory_full_buy"))
                     )
                     return@execute
                 }

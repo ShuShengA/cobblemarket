@@ -10,6 +10,7 @@
 ### Fixes
 
 - Fixed item names in item gacha announcements not being hoverable in chat
+- Fixed the full-inventory message when buying items incorrectly mentioning cancelling a listing
 
 ## 1.4.1 (released)
 
