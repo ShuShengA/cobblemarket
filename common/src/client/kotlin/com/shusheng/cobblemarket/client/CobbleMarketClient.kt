@@ -30,6 +30,7 @@ import com.shusheng.cobblemarket.network.PokemonCelebrationPayload
 import com.shusheng.cobblemarket.network.MarketStatePayload
 import com.shusheng.cobblemarket.network.PhotoDataPayload
 import com.shusheng.cobblemarket.network.PhotoTipsPayload
+import com.shusheng.cobblemarket.network.QuickCommandsPayload
 import com.shusheng.cobblemarket.network.PayQrImagePayload
 import com.shusheng.cobblemarket.network.PointCodesCreatedPayload
 import com.shusheng.cobblemarket.network.PointCodesPayload
@@ -1250,6 +1251,14 @@ object CobbleMarketClient {
         // 相册详情：这张照片的累计打赏（按内容哈希查，见 PhotoTipTotals）
         registerS2C(PhotoTipsPayload.ID, PhotoTipsPayload.CODEC) { payload ->
             MinecraftClient.getInstance().execute { PhotoTipTotals.onData(payload) }
+        }
+
+        // 快捷指令（1.4.2）：上线下发该玩家的 8 槽（服务端权威；present=false 时客户端迁
+        // 移本地已绑定的指令上传，见 ClientConfig.applyServerQuickCommands）
+        registerS2C(QuickCommandsPayload.ID, QuickCommandsPayload.CODEC) { payload ->
+            MinecraftClient.getInstance().execute {
+                ClientConfig.applyServerQuickCommands(payload.present, payload.slots)
+            }
         }
 
         // 上线待办概况（登录时服务端推一次）：有东西要领就安排一声「离线收益」提示音，

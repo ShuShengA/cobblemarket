@@ -1,7 +1,11 @@
 package com.shusheng.cobblemarket.client
 
 import com.google.gson.GsonBuilder
+import com.shusheng.cobblemarket.network.QuickCommandSlotData
+import com.shusheng.cobblemarket.network.SaveQuickCommandsPayload
 import com.shusheng.cobblemarket.platform.configDir
+import com.shusheng.cobblemarket.platform.sendToServer
+import net.minecraft.client.MinecraftClient
 import java.io.File
 
 /**
@@ -400,6 +404,40 @@ object ClientConfig {
         if (slot !in 0 until QUICK_COMMAND_SLOTS) return
         quickCommands = quickCommands.toMutableList().also { it[slot] = bind }
         save()
+        // 1.4.2：快捷指令按玩家存服务端（本地仍保存，作断线/单机兜底）
+        pushQuickCommandsToServer()
+    }
+
+    /**
+     * 把当前 8 槽上传到服务端（1.4.2：快捷指令以服务端为准，更新客户端/换设备不丢）。
+     * 未连接服务器（主菜单）时静默跳过；上传失败不影响本地保存。
+     */
+    fun pushQuickCommandsToServer() {
+        if (MinecraftClient.getInstance().player == null) return
+        runCatching {
+            sendToServer(
+                SaveQuickCommandsPayload(
+                    quickCommands.map { q -> q?.let { QuickCommandSlotData(it.name, it.command) } }
+                )
+            )
+        }
+    }
+
+    /**
+     * 服务端下发（1.4.2）：
+     * - `present = true` ⇒ **以服务端为准**覆盖本地并落盘（不再回传，防循环）
+     * - `present = false` 且本地有绑定 ⇒ 上传本地（老玩家首次连接自动迁移；服务端保存后即有记录）
+     */
+    fun applyServerQuickCommands(present: Boolean, slots: List<QuickCommandSlotData?>) {
+        if (present) {
+            quickCommands = List(QUICK_COMMAND_SLOTS) { i ->
+                slots.getOrNull(i)?.takeIf { it.command.isNotBlank() }
+                    ?.let { QuickCommandBind(it.name, it.command) }
+            }
+            save()
+        } else if (quickCommands.any { it != null }) {
+            pushQuickCommandsToServer()
+        }
     }
 
     fun setBalanceHudMode(v: BalanceHudMode) {

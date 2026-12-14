@@ -80,7 +80,8 @@ import java.util.UUID
  * - 发送走 `networkHandler.sendCommand`，与在聊天框输入指令按回车**完全同一条路** ——
  *   权限仍由服务端判定，模组不放行任何东西；也**不占用展示冷却**（快捷指令不算展示，
  *   2026-11-20 用户明确）
- * - 绑定数据存**纯客户端** [ClientConfig.quickCommands]（8 槽），服务端零改动
+ * - 绑定数据（1.4.2 起）：**按玩家存服务端**（单人 = 世界存档），由 `QuickCommandsNetwork` 上线下发；
+ *   本地 [ClientConfig.quickCommands] 仍保存作缓存/兜底，编辑后立即上传（见 `ClientConfig.setQuickCommand`）
  * - 绑定弹窗复用「标记可疑玩家」那套样式（标题 + 输入框 + 确定/取消），
  *   弹窗期间松手不关界面（见 [isModalSessionActive]）
  *

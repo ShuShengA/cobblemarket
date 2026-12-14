@@ -74,6 +74,8 @@ object CobbleMarket {
 		SoundNetwork.register()
 		ObjectPreviewNetwork.register()
 		ShareNetwork.register()
+		// 快捷指令（1.4.2）：按玩家存服务端（单人 = 世界存档），上线下发 + 客户端编辑上传
+		com.shusheng.cobblemarket.network.QuickCommandsNetwork.register()
 		// 照片分享（2026-11-20）：快速功能相机拍图 → 全服聊天播报 → 悬停按需取图
 		com.shusheng.cobblemarket.network.PhotoNetwork.register()
 		PointsNetwork.register()
@@ -218,6 +220,8 @@ object CobbleMarket {
 			}
 		}
 		onPlayerJoin { player ->
+			// 快捷指令（1.4.2）：下发该玩家的 8 个槽（present 区分有无记录 ⇒ 客户端决定是否迁移本地）
+			com.shusheng.cobblemarket.network.QuickCommandsNetwork.sendTo(player)
 			// 监视：上次监视未正常结束时，延迟 3 tick 还原（崩溃 / 掉线的恢复入口）
 			com.shusheng.cobblemarket.peek.PeekService.onPlayerJoin(player)
 			// 位置传送：有审核权限的玩家上线时提醒待处理申请（申请 / 修改各一条，2026-11-30）
