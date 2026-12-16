@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.4.3 (in development, unreleased)
+
 ## 1.4.2 (released)
 
 ⚠ **Client and server must be upgraded together** (this version changes network payloads).
