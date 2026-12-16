@@ -2,6 +2,11 @@
 
 ## 1.4.3 (in development, unreleased)
 
+### Fixes
+
+- Fixed a false "Market data save failed" alert when gacha prizes did not fit and stayed in Pending Claims
+- Fixed a false "Market data save failed" alert when claiming pending items or Pokémon returned nothing
+
 ## 1.4.2 (released)
 
 ⚠ **Client and server must be upgraded together** (this version changes network payloads).

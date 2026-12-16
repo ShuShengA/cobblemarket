@@ -620,8 +620,13 @@ object GachaService {
         val pokeIds = refs.filterNot { it.isItem }.mapTo(HashSet()) { it.id }
         val itemIds = refs.filter { it.isItem }.mapTo(HashSet()) { it.id }
         val pokeReturned = if (pokeIds.isNotEmpty()) pokeState.claimReturnsByIds(player, pokeIds) else 0
-        val itemReturned = if (itemIds.isNotEmpty()) itemState.claimReturnsByIds(player, itemIds) else 0
-        PersistHelper.requestSave(server)
+        val itemClaim = if (itemIds.isNotEmpty()) itemState.claimReturnsByIds(player, itemIds)
+        else com.shusheng.cobblemarket.market.ItemMarketState.ClaimResult(0, false)
+        val itemReturned = itemClaim.returned
+        // ⚠ 只在状态真的改动过时才落盘：奖品一件都放不下（留在待领取）时什么都没改 ——
+        //   无条件 requestSave 会让 save() 空跑（不写文件、mtime 不变）→ 校验 4 次后误报
+        //   「市场数据保存失败」（2026-12-16 服主日志实测）
+        if (pokeReturned > 0 || itemClaim.changed) PersistHelper.requestSave(server)
         // 红点刷新（可能有没领掉的留在待领取）—— 静默，别触发「离线收益」提示音
         com.shusheng.cobblemarket.network.sendPendingReturns(player, server, silent = true)
         // ⚠ 提示只报**本次确认里没发出去的**（2026-11-30 用户报：每次抽奖都提示「有 8 件放不下」——

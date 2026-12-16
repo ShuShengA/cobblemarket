@@ -122,8 +122,15 @@ class ItemMarketState private constructor() : PersistentState() {
         }
     }
 
-    fun claimReturns(player: ServerPlayerEntity, dropOverflow: Boolean = false): Int {
-        val playerReturns = pendingReturns[player.uuid] ?: return 0
+    /**
+     * 领取结果：成功归还的条目数 + 状态是否真的改动过。
+     * ⚠ 调用方**只在 changed = true 时才 `PersistHelper.requestSave`** —— 无改动时 save 不会写文件
+     * （mtime 不变），mtime 验证会误报「市场数据保存失败」。
+     */
+    data class ClaimResult(val returned: Int, val changed: Boolean)
+
+    fun claimReturns(player: ServerPlayerEntity, dropOverflow: Boolean = false): ClaimResult {
+        val playerReturns = pendingReturns[player.uuid] ?: return ClaimResult(0, false)
         val remaining = mutableListOf<ItemListing>()
         var returned = 0
         var changed = false
@@ -188,7 +195,7 @@ class ItemMarketState private constructor() : PersistentState() {
             pendingReturns[player.uuid] = remaining
         }
         if (changed) markDirty()
-        return returned
+        return ClaimResult(returned, changed)
     }
 
     /** 归还历史记录（正常归还与掉落丢弃共用）；记录失败只影响历史，不影响已归还的物品 */
@@ -251,11 +258,11 @@ class ItemMarketState private constructor() : PersistentState() {
      * **按 id 领取**指定退回条目（抽奖奖品「展示结束后自动发放」用，2026-11-29）：
      * 只处理 [ids] 里的条目，其余原样留在待领取；放不下的部分保留剩余数量（与 [claimReturns] 同口径）。
      *
-     * @return 完整领取的条目数
+     * @return 完整领取的条目数 + 状态是否真的改动过（部分领取只改数量，returned 仍为 0 但 changed = true）
      */
-    fun claimReturnsByIds(player: ServerPlayerEntity, ids: Collection<UUID>): Int {
-        if (ids.isEmpty()) return 0
-        val playerReturns = pendingReturns[player.uuid] ?: return 0
+    fun claimReturnsByIds(player: ServerPlayerEntity, ids: Collection<UUID>): ClaimResult {
+        if (ids.isEmpty()) return ClaimResult(0, false)
+        val playerReturns = pendingReturns[player.uuid] ?: return ClaimResult(0, false)
         val remaining = mutableListOf<ItemListing>()
         var returned = 0
         var changed = false
@@ -291,6 +298,7 @@ class ItemMarketState private constructor() : PersistentState() {
                     // 部分领取：保留剩余数量，下次再领
                     listing.count = rebuilt.count
                     remaining.add(listing)
+                    changed = true // count 已变化必须落盘，否则重启后恢复旧数量导致复制（与 claimReturns 同口径）
                 }
             } catch (e: Exception) {
                 CobbleMarket.LOGGER.warn(
@@ -302,7 +310,7 @@ class ItemMarketState private constructor() : PersistentState() {
         }
         if (remaining.isEmpty()) pendingReturns.remove(player.uuid) else pendingReturns[player.uuid] = remaining
         if (changed) markDirty()
-        return returned
+        return ClaimResult(returned, changed)
     }
 
     fun markModified() = markDirty()

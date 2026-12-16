@@ -3971,7 +3971,9 @@ object MarketNetwork {
                 else
                     Text.translatable("cobblemarket.return.claimed_all", returned)
                 // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
-                com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                // ⚠ 只在这轮真的领到精灵时保存：claimReturns 没改动状态时 save() 空跑（mtime 不变）
+                //   → mtime 校验会误报「市场数据保存失败」
+                if (returned > 0) com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
                 sendToPlayer(player, MarketResultPayload(true, msg))
             }
         }
@@ -4014,14 +4016,17 @@ object MarketNetwork {
             val server = player.server
             server.execute {
                 val state = ItemMarketState.get(server)
-                val returned = state.claimReturns(player, payload.dropOverflow)
+                val claim = state.claimReturns(player, payload.dropOverflow)
+                val returned = claim.returned
                 val remaining = state.getPendingReturns(player.uuid).size
                 val msg = if (remaining > 0)
                     Text.translatable("cobblemarket.return.item_claimed", returned, remaining)
                 else
                     Text.translatable("cobblemarket.return.item_claimed_all", returned)
                 // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
-                com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                // ⚠ 只在状态真的改动过才保存（部分领取只改数量、returned 可能为 0 但 changed = true）：
+                //   什么都没领到时不保存，否则 save() 空跑 → mtime 校验误报「市场数据保存失败」
+                if (claim.changed) com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
                 sendToPlayer(player, MarketResultPayload(true, msg))
             }
         }
