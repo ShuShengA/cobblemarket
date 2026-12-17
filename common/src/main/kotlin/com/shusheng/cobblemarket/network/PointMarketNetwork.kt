@@ -1659,8 +1659,9 @@ object PointMarketNetwork {
             }
             val server = player.server
             server.execute {
-                PointShopSnapshotState.get(server).remove(payload.name)
-                PersistHelper.requestSave(server)
+                // ⚠ 只在真的删掉时才落盘：remove 没匹配到条目不标脏，无条件 requestSave 会让
+                //   save() 空跑（不写文件、mtime 不变）→ mtime 校验误报「市场数据保存失败」
+                if (PointShopSnapshotState.get(server).remove(payload.name)) PersistHelper.requestSave(server)
                 sendToPlayer(player, buildSnapshots(server))
             }
         }

@@ -214,8 +214,9 @@ object ItemBlacklistNetwork {
                         added++
                     }
                 }
-                // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
-                com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                // ⚠ 只在真的加进去时才落盘：一条都没加（空列表 / 全非法）时状态不脏，无条件
+                //   requestSave 会让 save() 空跑（mtime 不变）→ mtime 校验误报「市场数据保存失败」
+                if (added > 0) com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
                 sendResultSound(player)   // 批量添加成功反馈
                 sendToPlayer(player, ItemBlacklistDataPayload(state.getAll().reversed()))
                 player.sendMessage(
@@ -228,9 +229,11 @@ object ItemBlacklistNetwork {
             if (!MarketPermissions.has(player, MarketPermissions.BLACKLIST)) return@registerC2S
             val server = player.server
             server.execute {
-                ItemBlacklistState.get(server).remove(payload.itemId, payload.componentsSpec)
-                // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
-                com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                // ⚠ 只在真的删掉时才落盘：remove 没匹配到条目不标脏，无条件 requestSave 会让
+                //   save() 空跑（不写文件、mtime 不变）→ mtime 校验误报「市场数据保存失败」
+                if (ItemBlacklistState.get(server).remove(payload.itemId, payload.componentsSpec)) {
+                    com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                }
                 sendResultSound(player)   // 删除成功反馈
                 val entries = ItemBlacklistState.get(server).getAll()
                 sendToPlayer(player, ItemBlacklistDataPayload(entries.reversed()))
@@ -243,9 +246,11 @@ object ItemBlacklistNetwork {
             server.execute {
                 val state = ItemBlacklistState.get(server)
                 // 所见即所得：按条目键精确删除搜索过滤出的条目（搜索到变体级时只删显示的，不连坐同 itemId 的其它条目）
-                payload.entries.forEach { state.remove(it.itemId, it.componentsSpec) }
-                // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
-                com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                var removed = 0
+                payload.entries.forEach { if (state.remove(it.itemId, it.componentsSpec)) removed++ }
+                // ⚠ 只在真的删掉时才落盘：一条都没匹配到时状态不脏，无条件 requestSave 会让
+                //   save() 空跑（不写文件、mtime 不变）→ mtime 校验误报「市场数据保存失败」
+                if (removed > 0) com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
                 sendResultSound(player)   // 批量删除成功反馈
                 sendToPlayer(player, ItemBlacklistDataPayload(state.getAll().reversed()))
             }

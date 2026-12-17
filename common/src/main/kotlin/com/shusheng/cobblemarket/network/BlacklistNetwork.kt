@@ -215,9 +215,11 @@ object BlacklistNetwork {
             if (!MarketPermissions.has(player, MarketPermissions.BLACKLIST)) return@registerC2S
             val server = player.server
             server.execute {
-                PokemonBlacklistState.get(server).remove(payload.id)
-                // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
-                com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                // ⚠ 只在真的删掉时才落盘：remove 没匹配到条目不标脏，无条件 requestSave 会让
+                //   save() 空跑（不写文件、mtime 不变）→ mtime 校验误报「市场数据保存失败」
+                if (PokemonBlacklistState.get(server).remove(payload.id)) {
+                    com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                }
                 sendResultSound(player)   // 删除成功反馈
                 val entries = PokemonBlacklistState.get(server).getAll()
                 sendToPlayer(player, PokemonBlacklistDataPayload(entries.reversed()))

@@ -392,12 +392,15 @@ object PriceLimitNetwork {
             if (!MarketPermissions.has(player, MarketPermissions.PRICE_LIMIT)) return@registerC2S
             val server = player.server
             server.execute {
-                PokemonPriceLimitState.get(server).remove(
-                    payload.speciesId, payload.vCount, payload.shinyFilter, payload.aspects,
-                    payload.htFilter, payload.variantAspects, MarketCurrency.fromStored(payload.currency)
-                )
-                // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
-                com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                // ⚠ 只在真的删掉时才落盘：remove 没匹配到条目不标脏，无条件 requestSave 会让
+                //   save() 空跑（不写文件、mtime 不变）→ mtime 校验误报「市场数据保存失败」
+                if (PokemonPriceLimitState.get(server).remove(
+                        payload.speciesId, payload.vCount, payload.shinyFilter, payload.aspects,
+                        payload.htFilter, payload.variantAspects, MarketCurrency.fromStored(payload.currency)
+                    )
+                ) {
+                    com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                }
                 sendResultSound(player)   // 删除成功反馈
                 val entries = PokemonPriceLimitState.get(server).getAll()
                 sendToPlayer(player, PokemonPriceLimitDataPayload(entries.reversed()))
@@ -515,11 +518,14 @@ object PriceLimitNetwork {
             if (!MarketPermissions.has(player, MarketPermissions.PRICE_LIMIT)) return@registerC2S
             val server = player.server
             server.execute {
-                ItemPriceLimitState.get(server).remove(
-                    payload.itemId, payload.componentsSpec, MarketCurrency.fromStored(payload.currency)
-                )
-                // 交易后强制落盘（防杀进程/崩溃蒸发，见 PersistHelper）
-                com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                // ⚠ 只在真的删掉时才落盘：remove 没匹配到条目不标脏，无条件 requestSave 会让
+                //   save() 空跑（不写文件、mtime 不变）→ mtime 校验误报「市场数据保存失败」
+                if (ItemPriceLimitState.get(server).remove(
+                        payload.itemId, payload.componentsSpec, MarketCurrency.fromStored(payload.currency)
+                    )
+                ) {
+                    com.shusheng.cobblemarket.util.PersistHelper.requestSave(server)
+                }
                 sendResultSound(player)   // 删除成功反馈
                 val entries = ItemPriceLimitState.get(server).getAll()
                 sendToPlayer(player, ItemPriceLimitDataPayload(entries.reversed()))

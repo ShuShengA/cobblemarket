@@ -4,8 +4,7 @@
 
 ### Fixes
 
-- Fixed a false "Market data save failed" alert when gacha prizes did not fit and stayed in Pending Claims
-- Fixed a false "Market data save failed" alert when claiming pending items or Pokémon returned nothing
+- Fixed a false "Market data save failed" alert when no data actually changed (gacha prizes kept in Pending Claims, claiming nothing, or deleting blacklist / price-limit / shop-snapshot entries that did not exist)
 
 ## 1.4.2 (released)
 
