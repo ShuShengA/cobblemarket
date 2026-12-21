@@ -2,6 +2,12 @@
 
 ## 1.4.3 (in development, unreleased)
 
+⚠ **Client and server must be upgraded together** (this version changes network payloads).
+
+### Changes
+
+- New "Per-trade counted cap" setting in the Meowth Bank config (default 200,000, 0 = unlimited): caps how much a single trade can count toward the borrowing limit, preventing high-price wash trades from inflating credit
+
 ### Fixes
 
 - Fixed a false "Market data save failed" alert when no data actually changed (gacha prizes kept in Pending Claims, claiming nothing, or deleting blacklist / price-limit / shop-snapshot entries that did not exist)

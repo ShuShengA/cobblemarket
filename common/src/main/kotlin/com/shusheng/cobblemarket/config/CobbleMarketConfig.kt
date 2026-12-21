@@ -412,6 +412,9 @@ object CobbleMarketConfig {
     /** 交易对检测笔数：窗口内同一买卖对达到该笔数后，该对后续成交不计入交易额 */
     var tradePairMaxTrades: Long = 3L
         private set
+    /** 单笔计入额上限：单笔成交计入借款额度的金额封顶（0 = 不限制）；防高价对刷刷额度（如 300 万一笔） */
+    var tradeCountedCap: Long = 200_000L
+        private set
     /** 喵喵紫卡全服上限（张） */
     var purpleCardCount: Long = 20L
         private set
@@ -798,6 +801,7 @@ object CobbleMarketConfig {
     }
     fun setTradePairWindowDays(v: Long) { tradePairWindowDays = v.coerceAtLeast(1L) }
     fun setTradePairMaxTrades(v: Long) { tradePairMaxTrades = v.coerceAtLeast(1L) }
+    fun setTradeCountedCap(v: Long) { tradeCountedCap = v.coerceAtLeast(0L) }
     fun setPurpleCardCount(v: Long) { purpleCardCount = v.coerceAtLeast(0L) }
     fun setPurpleCardCreditLimit(v: Long) { purpleCardCreditLimit = v.coerceAtLeast(0L) }
     fun setPurpleCardSelfApply(v: Boolean) { purpleCardSelfApply = v }
@@ -937,6 +941,7 @@ object CobbleMarketConfig {
                     val fileDepositRate = (finance["dailyDepositRate"] as? Number)?.toDouble() ?: 0.0001
                     val filePairWindow = (finance["tradePairWindowDays"] as? Number)?.toLong() ?: 30L
                     val filePairMax = (finance["tradePairMaxTrades"] as? Number)?.toLong() ?: 3L
+                    val fileCountedCap = (finance["tradeCountedCap"] as? Number)?.toLong() ?: 200_000L
                     val fileCardCount = (finance["purpleCardCount"] as? Number)?.toLong() ?: 20L
                     val fileCardLimit = (finance["purpleCardCreditLimit"] as? Number)?.toLong() ?: 1_000_000L
                     val fileCardSelfApply = finance["purpleCardSelfApply"] as? Boolean ?: false
@@ -986,6 +991,7 @@ object CobbleMarketConfig {
                     enforceDepositRateGuard() // loanPlans 已应用（上一行之前），套利上界可算
                     tradePairWindowDays = filePairWindow.coerceAtLeast(1L)
                     tradePairMaxTrades = filePairMax.coerceAtLeast(1L)
+                    tradeCountedCap = fileCountedCap.coerceAtLeast(0L)
                     purpleCardCount = fileCardCount.coerceAtLeast(0L)
                     purpleCardCreditLimit = fileCardLimit.coerceAtLeast(0L)
                     purpleCardSelfApply = fileCardSelfApply
@@ -1232,6 +1238,7 @@ object CobbleMarketConfig {
                 "finance.dailyDepositRate" to "活期存款日利率（0.0001=每天0.01%≈年化3.65%），按实际存入时长计息、不满一天按比例；利息从准备金池支出。⚠ 有防套利护栏：不得超过最便宜贷款方案的套利上界，超出自动钳制并记日志；贷款方案全免息时此值自动钳为 0 / Daily interest rate for demand deposits (0.0001=0.01% per day ≈ 3.65% per year). Accrues by actual deposit time, prorated for partial days; paid from the reserve pool. ⚠ Guarded against arbitrage: it cannot exceed the cheapest loan plan's safe bound — values above are auto-clamped and logged; with all loan plans fee-free it is clamped to 0",
                 "finance.tradePairWindowDays" to "交易对检测窗口天数：同一买卖对在此窗口内成交超过笔数上限后，该对后续成交不计入借款额度（防互买对刷，默认 30）/ Same-pair detection window in days: once the same buyer-seller pair exceeds the trade cap within this window, their later trades stop counting toward credit limits (anti wash-trading, default 30)",
                 "finance.tradePairMaxTrades" to "交易对检测笔数上限：同一买卖对在窗口内成交达到此笔数后，该对后续成交不计入借款额度（防互买对刷，默认 3）/ Same-pair trade cap: once a buyer-seller pair reaches this many trades within the window, their later trades stop counting toward credit limits (anti wash-trading, default 3)",
+                "finance.tradeCountedCap" to "单笔计入额上限：单笔成交计入借款额度的金额封顶（0 = 不限制，默认 200000）；防高价对刷刷额度 / Per-trade counted cap: maximum amount a single trade can count toward the credit limit (0 = unlimited, default 200000); blocks inflating credit via high-price wash trading",
                 "finance.purpleCardCount" to "喵·紫电卡全服发放上限（0=不限制，默认 20）。额度绑定持有者状态而非物品，复制出的卡无效 / Server-wide cap on Meowth·Volt Cards (0=unlimited, default 20). The limit is bound to holder state, not the item — duplicated cards are worthless",
                 "finance.purpleCardCreditLimit" to "喵·紫电卡持有者的固定借款额度（默认 100 万）/ Fixed borrowing limit for Meowth·Volt Card holders (default 1,000,000)",
                 "finance.purpleCardSelfApply" to "是否允许玩家自行申请喵·紫电卡（需满足下方七项门槛 + 缴纳申请费）；关闭时仅服主可用 /market card give 发放 / Allow players to self-apply for the Volt Card (must pass the seven conditions below and pay the fee); when off, only owners can issue via /market card give",
@@ -1339,6 +1346,7 @@ object CobbleMarketConfig {
                 "dailyDepositRate" to dailyDepositRate,
                 "tradePairWindowDays" to tradePairWindowDays,
                 "tradePairMaxTrades" to tradePairMaxTrades,
+                "tradeCountedCap" to tradeCountedCap,
                 "purpleCardCount" to purpleCardCount,
                 "purpleCardCreditLimit" to purpleCardCreditLimit,
                 "purpleCardSelfApply" to purpleCardSelfApply,

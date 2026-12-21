@@ -713,10 +713,12 @@ class FinanceState private constructor() : PersistentState() {
 
     /**
      * 记录一笔成交（买入方视角，额度只算买入方——借贷对应「花钱的能力」）。
-     * 防刷三层在成交时快照判定：
+     * 防刷四层在成交时快照判定：
      * 1. 借贷来源（loanFunded，喵喵支付垫付）或买家当时有未结清贷款 → 全额不计（防借→买→额度涨→再借循环）
      * 2. 30 天内同一买卖对已达 MAX_SAME_PAIR_TRADES 笔 → 该笔不计
      * 3. 买卖双方同 IP（买家非 OP）→ 计入额 ×0.9
+     * 4. 单笔计入额上限 tradeCountedCap（默认 20 万，0 = 不限制）→ 单笔计入额再封顶
+     *    （防「300 万一笔普通精灵球对刷」把额度刷上去；在前三层算完之后封顶）
      * 全服累计成交额不受防刷影响（仅入口展示用）。顺带记录双方 IP（在线才记）。
      */
     fun recordTrade(
@@ -746,12 +748,15 @@ class FinanceState private constructor() : PersistentState() {
         val buyerIsOwner = MarketPermissions.isServerOwner(buyer)
         val buyerIp = latestIpOf(buyerUuid, now)
         val sameIp = !buyerIsOwner && buyerIp != null && buyerIp == latestIpOf(sellerUuid, now)
-        val counted = when {
+        val rawCounted = when {
             loanFunded || hasOpenLoan -> 0L
             pairCount >= CobbleMarketConfig.tradePairMaxTrades -> 0L
             sameIp -> amount * 9 / 10
             else -> amount
         }
+        // 单笔计入额上限（0 = 不限制）：放在同 IP ×0.9 之后封顶（封的是最终计入额）
+        val countedCap = CobbleMarketConfig.tradeCountedCap
+        val counted = if (countedCap > 0L) rawCounted.coerceAtMost(countedCap) else rawCounted
         list.add(TradeRecord(amount, now, sellerUuid, counted))
         totalCountedVolume[buyerUuid] = (totalCountedVolume[buyerUuid] ?: 0L) + counted
         markDirty()

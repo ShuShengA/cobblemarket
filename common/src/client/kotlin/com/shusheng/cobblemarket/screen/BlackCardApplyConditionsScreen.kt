@@ -223,6 +223,7 @@ class BlackCardApplyConditionsScreen : Screen(CardNames.label("cobblemarket.op.b
             dailyDepositRate = p?.dailyDepositRate ?: 0.0001,
             tradePairWindowDays = p?.tradePairWindowDays ?: 30L,
             tradePairMaxTrades = p?.tradePairMaxTrades ?: 3L,
+            tradeCountedCap = p?.tradeCountedCap ?: 200_000L,
             // 紫卡字段全部回填快照（本界面不编辑）
             purpleCardCount = p?.purpleCardCount ?: 20L,
             purpleCardCreditLimit = p?.purpleCardCreditLimit ?: 1_000_000L,

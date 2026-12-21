@@ -271,6 +271,7 @@ class PurpleCardConfigScreen : Screen(CardNames.label("cobblemarket.op.card_conf
             dailyDepositRate = p?.dailyDepositRate ?: 0.0001,
             tradePairWindowDays = p?.tradePairWindowDays ?: 30L,
             tradePairMaxTrades = p?.tradePairMaxTrades ?: 3L,
+            tradeCountedCap = p?.tradeCountedCap ?: 200_000L,
             purpleCardCount = longOr("cardCount", p?.purpleCardCount ?: 20L),
             purpleCardCreditLimit = longOr("cardLimit", p?.purpleCardCreditLimit ?: 1_000_000L),
             purpleCardSelfApply = localToggles["cardSelfApply"] ?: (p?.purpleCardSelfApply ?: false),

@@ -39,6 +39,7 @@ class FinanceConfigScreen : Screen(Text.translatable("cobblemarket.op.finance_co
         NumDef("cobblemarket.op.scfg_deposit_rate", false) to "depositRate",
         NumDef("cobblemarket.op.scfg_pair_window", true) to "pairWindow",
         NumDef("cobblemarket.op.scfg_pair_max", true) to "pairMax",
+        NumDef("cobblemarket.op.scfg_trade_cap", true) to "tradeCap",
         NumDef("cobblemarket.op.scfg_ip_debt_limit", true) to "ipDebtLimit",
         NumDef("cobblemarket.op.scfg_min_balance", true) to "autoRepayMinBalance",
         NumDef("cobblemarket.op.scfg_overdue_fee_double", true) to "overdueFeeDouble",
@@ -102,6 +103,9 @@ class FinanceConfigScreen : Screen(Text.translatable("cobblemarket.op.finance_co
             when (key) {
                 "pairWindow", "pairMax" -> field.setTooltip(
                     net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("cobblemarket.op.scfg_pair_tip"))
+                )
+                "tradeCap" -> field.setTooltip(
+                    net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("cobblemarket.op.scfg_trade_cap_tip"))
                 )
                 "creditCooldown" -> field.setTooltip(
                     net.minecraft.client.gui.tooltip.Tooltip.of(Text.translatable("cobblemarket.op.scfg_cooldown_tip"))
@@ -195,6 +199,7 @@ class FinanceConfigScreen : Screen(Text.translatable("cobblemarket.op.finance_co
         "depositRate" -> payload?.dailyDepositRate ?: 0.0001
         "pairWindow" -> (payload?.tradePairWindowDays ?: 30L).toDouble()
         "pairMax" -> (payload?.tradePairMaxTrades ?: 3L).toDouble()
+        "tradeCap" -> (payload?.tradeCountedCap ?: 200_000L).toDouble()
         "ipDebtLimit" -> (payload?.ipDebtLimit ?: 100_000L).toDouble()
         "autoRepayMinBalance" -> (payload?.autoRepayMinBalance ?: 1_000L).toDouble()
         "overdueFeeDouble" -> (payload?.overdueFeeDouble ?: 7).toDouble()
@@ -316,6 +321,7 @@ class FinanceConfigScreen : Screen(Text.translatable("cobblemarket.op.finance_co
             dailyDepositRate = doubleOr("depositRate", p?.dailyDepositRate ?: 0.0001),
             tradePairWindowDays = longOr("pairWindow", p?.tradePairWindowDays ?: 30L),
             tradePairMaxTrades = longOr("pairMax", p?.tradePairMaxTrades ?: 3L),
+            tradeCountedCap = longOr("tradeCap", p?.tradeCountedCap ?: 200_000L),
             // 紫卡字段回填快照（已迁移到 PurpleCardConfigScreen 编辑）
             purpleCardCount = p?.purpleCardCount ?: 20L,
             purpleCardCreditLimit = p?.purpleCardCreditLimit ?: 1_000_000L,
