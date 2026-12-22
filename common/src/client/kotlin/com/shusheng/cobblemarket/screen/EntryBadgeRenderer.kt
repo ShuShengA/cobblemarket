@@ -2,6 +2,7 @@ package com.shusheng.cobblemarket.screen
 
 import com.cobblemon.mod.common.api.pokedex.PokedexEntryProgress
 import com.cobblemon.mod.common.api.pokemon.PokemonSpecies
+import com.shusheng.cobblemarket.util.FusionmonCompat
 import com.shusheng.cobblemarket.util.ItemNameText
 import com.shusheng.cobblemarket.util.MoveText
 import com.shusheng.cobblemarket.util.StatNames
@@ -488,6 +489,43 @@ object EntryBadgeRenderer {
             rightSide = true, bottomSide = true
         )
     }
+
+    // ── Fusionmon 融合徽章（精灵图标左下角）──
+    //
+    // 图标四角各管各的，叠满所有角标也互不重叠：
+    //   左上 = 图鉴 / 锁 · 右上 = 非法 · 右下 = altfusion · 左下 = Fusionmon
+    // （闪光 ★ / 体型徽章在名字行里，不占图标角）
+
+    /** 贴图自带（客户端不用装 Fusionmon）；没装 Fusionmon 的服 aspect 不存在 ⇒ 永远不画 */
+    private val FUSIONMON_BADGE_TEX = Identifier.of("cobblemarket", "textures/gui/badge/fusionmon.png")
+    private const val FUSIONMON_TEX_SIZE = 32
+
+    /** 从 aspects 列表判定融合（ListingEntry / PokemonPreview / 展示 payload） */
+    fun isFusionmon(aspects: Collection<String>?): Boolean =
+        aspects != null && FusionmonCompat.isFusion(aspects)
+
+    /** 同 [isFusionmon]，数据源是逗号分隔的 extraData["aspects"]（拍卖 / 求购 / 管理端） */
+    fun isFusionmonRaw(rawAspects: String?): Boolean =
+        FusionmonCompat.isFusionRaw(rawAspects)
+
+    /** 在精灵图标**左下角**盖 Fusionmon 融合徽章（大小 / 边距与其它角标同一口径） */
+    fun drawFusionmonBadge(context: DrawContext, x: Int, y: Int, size: Int) {
+        drawCornerBadge(
+            context, FUSIONMON_BADGE_TEX, FUSIONMON_TEX_SIZE, x, y, size,
+            rightSide = false, bottomSide = true
+        )
+    }
+
+    /**
+     * 给名字拼上淡紫的 **∞** 融合标识（展示面板 / 聊天悬停）。
+     * 拼进同一个 Text ⇒ 所有量宽函数（nameLineWidth / 面板宽）都自动算上它，不会挤偏、不会重叠。
+     */
+    fun withFusionMarker(name: Text, fusion: Boolean): Text =
+        if (!fusion) name
+        else Text.literal("").append(name).append(
+            Text.literal(" " + FusionmonCompat.SYMBOL)
+                .styled { it.withColor(FusionmonCompat.COLOR) }
+        )
 
     /**
      * 名字行整体占宽（文本 + 公母图标 + 体型徽章），供悬停窗面板宽度计算。

@@ -776,8 +776,11 @@ class MarketScreen : Screen(Text.translatable("cobblemarket.gui.title")) {
         val entry = confirmEntry ?: return
         // 名字带主属性色（与购买确认弹窗同口径，取 entry.primaryType —— 服务端已按形态填好）：
         // 给名字段着色即可，闪光★的 GOLD 是子段显式样式、不会被父段覆盖
-        val descName = EntryBadgeRenderer.nameWithShinyStar(
-            if (confirmDisplayName.isNotEmpty()) confirmDisplayName else entry.species, entry.shiny
+        val descName = EntryBadgeRenderer.withFusionMarker(
+            EntryBadgeRenderer.nameWithShinyStar(
+                if (confirmDisplayName.isNotEmpty()) confirmDisplayName else entry.species, entry.shiny
+            ),
+            EntryBadgeRenderer.isFusionmon(entry.aspects)
         ).copy().styled { it.withColor(EntryBadgeRenderer.typeColor(entry.primaryType)) }
         client?.setScreen(MeowthPayScreen(
             itemDesc = descName,
@@ -2114,8 +2117,12 @@ class MarketScreen : Screen(Text.translatable("cobblemarket.gui.title")) {
     private fun renderConfirmDialog(context: DrawContext, mouseX: Int, mouseY: Int, delta: Float) {
         val entry = confirmEntry ?: cancelEntry ?: return
         val centerX = width / 2
-        val confirmName = EntryBadgeRenderer.nameWithShinyStar(
-            if (confirmDisplayName.isNotEmpty()) confirmDisplayName else entry.species, entry.shiny)
+        val confirmName = EntryBadgeRenderer.withFusionMarker(
+            EntryBadgeRenderer.nameWithShinyStar(
+                if (confirmDisplayName.isNotEmpty()) confirmDisplayName else entry.species, entry.shiny
+            ),
+            EntryBadgeRenderer.isFusionmon(entry.aspects)
+        )
         // 宽度**按内容算**（照出价弹窗）：信息行居中，弹窗贴合内容即可 —— 原先写死 300/340，
         // 内容才 ~170 宽，两侧各白留 65+（用户 2026-09-26 报「左右都有没必要的空间」）。
         // 下限由按钮行撑出：喵喵支付三枚并排共 248（±124，1.3.0 起的判定带币种、RP 挂单不给入口），
@@ -2182,6 +2189,10 @@ class MarketScreen : Screen(Text.translatable("cobblemarket.gui.title")) {
         // **altfusion 融合证章角标**（右下角，2026-11-30）：与左上/右上两枚互不冲突、不交替
         if (EntryBadgeRenderer.hasAltFusionMark(entry.marks)) {
             EntryBadgeRenderer.drawAltFusionBadge(context, iconX, iconY, iconSize)
+        }
+        // Fusionmon 融合徽章：左下角（与其它角标各占一角，不重叠）
+        if (EntryBadgeRenderer.isFusionmon(entry.aspects)) {
+            EntryBadgeRenderer.drawFusionmonBadge(context, iconX, iconY, iconSize)
         }
 
         // 完整信息行（与市场列表悬停 tooltip 结构一致）：名字★Lv / 类型 / 性格特性 / 携带物 / IV / 技能 / 证章 / 卖家 / 价格
@@ -2354,6 +2365,10 @@ class MarketScreen : Screen(Text.translatable("cobblemarket.gui.title")) {
         if (listings.getOrNull(index)?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
             EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
         }
+        // Fusionmon 融合徽章：左下角（与其它角标各占一角，不重叠）
+        if (listings.getOrNull(index)?.let { EntryBadgeRenderer.isFusionmon(it.aspects) } == true) {
+            EntryBadgeRenderer.drawFusionmonBadge(context, x, y, size)
+        }
     }
 
     // ── Tooltip ──
@@ -2378,7 +2393,10 @@ class MarketScreen : Screen(Text.translatable("cobblemarket.gui.title")) {
             // 行列表：null = 分割线（1px 灰线）；证章行在 marksLine 索引处画图标
             val lines = mutableListOf<Pair<Text?, Int>>()
             lines.add(EntryBadgeRenderer.nameWithLevelLine(
-                EntryBadgeRenderer.nameWithShinyStar(iconData[listings.indexOf(entry)]?.displayName ?: entry.species, entry.shiny),
+                EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(iconData[listings.indexOf(entry)]?.displayName ?: entry.species, entry.shiny),
+                    EntryBadgeRenderer.isFusionmon(entry.aspects)
+                ),
                 entry.primaryType, entry.level) to w)
             // 昵称行：**名字下面一行**、有才画（用户 2026-10-06 定）——
             // ⚠ 必须插在**名字行之后**（索引 0 那行会额外画公母/体型图标）

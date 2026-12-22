@@ -4,6 +4,10 @@
 
 ⚠ **Client and server must be upgraded together** (this version changes network payloads).
 
+### New Features
+
+- **Fusionmon fusion marker**: fused Pokémon show a fusion badge on the bottom-left corner of their icon in Pokémon lists, and a violet ∞ beside the name in hover windows, dialogs and chat announcements (requires the Fusionmon mod)
+
 ### Changes
 
 - New "Per-trade counted cap" setting in the Meowth Bank config (default 200,000, 0 = unlimited): caps how much a single trade can count toward the borrowing limit, preventing high-price wash trades from inflating credit

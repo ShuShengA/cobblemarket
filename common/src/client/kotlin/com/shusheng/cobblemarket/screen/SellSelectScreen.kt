@@ -1611,6 +1611,10 @@ class SellSelectScreen(
         if (pokemonList.getOrNull(origIdx)?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
             EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
         }
+        // Fusionmon 融合徽章：左下角（与其它角标各占一角，不重叠）
+        if (pokemonList.getOrNull(origIdx)?.let { EntryBadgeRenderer.isFusionmon(it.aspects) } == true) {
+            EntryBadgeRenderer.drawFusionmonBadge(context, x, y, size)
+        }
     }
 
     // tooltip 内容缓存：内容只取决于条目，悬停同一行时每帧重建全部文本行是悬停掉帧主因
@@ -1647,7 +1651,10 @@ class SellSelectScreen(
             // 行列表：null = 分割线；证章行在 marksLine 索引处画图标
             val lines = mutableListOf<Pair<Text?, Int>>()
             lines.add(EntryBadgeRenderer.nameWithLevelLine(
-                EntryBadgeRenderer.nameWithShinyStar(speciesDisplay(p), p.shiny),
+                EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(speciesDisplay(p), p.shiny),
+                    EntryBadgeRenderer.isFusionmon(p.aspects)
+                ),
                 p.primaryType, p.level) to 0xFFFFFF)
             // 昵称行：**名字下面一行**、有才画（用户 2026-10-06 定）——
             // ⚠ 必须插在**名字行之后**（索引 0 那行会额外画公母/体型图标）

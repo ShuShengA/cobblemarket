@@ -1438,6 +1438,10 @@ class AdminPokemonScreen : Screen(Text.translatable("cobblemarket.op.pokemon")) 
         if (listings.getOrNull(index)?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
             EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
         }
+        // Fusionmon 融合徽章：左下角（与其它角标各占一角，不重叠）
+        if (listings.getOrNull(index)?.let { EntryBadgeRenderer.isFusionmon(it.aspects) } == true) {
+            EntryBadgeRenderer.drawFusionmonBadge(context, x, y, size)
+        }
     }
 
     // tooltip 内容缓存：内容只取决于条目，悬停同一行时每帧重建全部文本行是悬停掉帧主因
@@ -1476,7 +1480,10 @@ class AdminPokemonScreen : Screen(Text.translatable("cobblemarket.op.pokemon")) 
 
             val lines = mutableListOf<Pair<Text?, Int>>()
             lines.add(EntryBadgeRenderer.nameWithLevelLine(
-                EntryBadgeRenderer.nameWithShinyStar(iconData[origIndex]?.displayName ?: entry.species, entry.shiny),
+                EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(iconData[origIndex]?.displayName ?: entry.species, entry.shiny),
+                    EntryBadgeRenderer.isFusionmon(entry.aspects)
+                ),
                 entry.primaryType, entry.level) to w)
             // 昵称行：**名字下面一行**、有才画（用户 2026-10-06 定）——
             // ⚠ 必须插在**名字行之后**（索引 0 那行会额外画公母/体型图标）
@@ -1690,7 +1697,16 @@ class AdminPokemonScreen : Screen(Text.translatable("cobblemarket.op.pokemon")) 
     private fun renderConfirmDialog(context: DrawContext, mouseX: Int, mouseY: Int, delta: Float) {
         val entry = confirmEntry ?: return
         val centerX = width / 2
-        val dialogW = maxOf(300, EntryBadgeRenderer.measureInfoLines(entry, EntryBadgeRenderer.nameWithShinyStar(confirmDisplayName, entry.shiny)) + 40).coerceAtMost(width - 20)
+        val dialogW = maxOf(
+            300,
+            EntryBadgeRenderer.measureInfoLines(
+                entry,
+                EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(confirmDisplayName, entry.shiny),
+                    EntryBadgeRenderer.isFusionmon(entry.aspects)
+                )
+            ) + 40
+        ).coerceAtMost(width - 20)
         val dialogH = confirmDialogH(entry)
         val dialogX = centerX - dialogW / 2
         val dialogY = height / 2 - dialogH / 2
@@ -1747,6 +1763,10 @@ class AdminPokemonScreen : Screen(Text.translatable("cobblemarket.op.pokemon")) 
         if (EntryBadgeRenderer.hasAltFusionMark(entry.marks)) {
             EntryBadgeRenderer.drawAltFusionBadge(context, iconX, iconY, iconSize)
         }
+        // Fusionmon 融合徽章：左下角（与其它角标各占一角，不重叠）
+        if (EntryBadgeRenderer.isFusionmon(entry.aspects)) {
+            EntryBadgeRenderer.drawFusionmonBadge(context, iconX, iconY, iconSize)
+        }
 
         // 完整信息行（与市场列表悬停 tooltip 结构一致）：名字★Lv / 类型 / 性格特性 / 携带物 / IV / 技能 / 证章 / 卖家 / 价格
         // 弹窗被屏幕压矮时**信息区可滚动**（scissor 裁剪 + 起始 y 减偏移）
@@ -1755,7 +1775,11 @@ class AdminPokemonScreen : Screen(Text.translatable("cobblemarket.op.pokemon")) 
         val viewBottom = dialogY + dialogH - confirmBottomH
         context.enableScissor(dialogX, viewTop, dialogX + dialogW, viewBottom)
         EntryBadgeRenderer.drawInfoLines(
-            context, entry, EntryBadgeRenderer.nameWithShinyStar(confirmDisplayName, entry.shiny),
+            context, entry,
+            EntryBadgeRenderer.withFusionMarker(
+                EntryBadgeRenderer.nameWithShinyStar(confirmDisplayName, entry.shiny),
+                EntryBadgeRenderer.isFusionmon(entry.aspects)
+            ),
             centerX, viewTop - confirmScroll, dividerW = dialogW - 156, maxWidth = dialogW - 24,
             // 弹窗：鼠标能自由移动 ⇒ 停在证章行（有「+N」时）补一个全部证章的二级窗
             mouseX = mouseX, mouseY = mouseY

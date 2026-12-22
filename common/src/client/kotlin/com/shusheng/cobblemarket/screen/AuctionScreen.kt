@@ -1813,6 +1813,13 @@ class AuctionScreen(
         ) {
             EntryBadgeRenderer.drawAltFusionBadge(context, x, y, size)
         }
+        // Fusionmon 融合徽章：左下角（与其它角标各占一角，不重叠）
+        if (entries.getOrNull(index)?.let {
+                EntryBadgeRenderer.isFusionmonRaw(it.extraData["aspects"])
+            } == true
+        ) {
+            EntryBadgeRenderer.drawFusionmonBadge(context, x, y, size)
+        }
     }
 
     // ── 行按钮 ──
@@ -2111,6 +2118,10 @@ class AuctionScreen(
             if (EntryBadgeRenderer.hasAltFusionMarkRaw(entry.extraData["marks"].orEmpty())) {
                 EntryBadgeRenderer.drawAltFusionBadge(context, slotX, slotY, slotSize)
             }
+            // Fusionmon 融合徽章：左下角（与其它角标各占一角，不重叠）
+            if (EntryBadgeRenderer.isFusionmonRaw(entry.extraData["aspects"])) {
+                EntryBadgeRenderer.drawFusionmonBadge(context, slotX, slotY, slotSize)
+            }
         } else {
             // 物品拍卖：走完整 NBT 重建，附魔光效与自定义名称才显示得出来
             val itemStack = iconStackOf(entry.species, entry.renderNbt())
@@ -2144,7 +2155,10 @@ class AuctionScreen(
             // 名字★Lv 行走全项目统一入口（与别处一致：★ 前导一个空格、Lv 前导两个空格，都带阴影）——
             // 原来这里是手写的三段（名字 / ★ / Lv 各画一次），间距与别处对不上
             val nameLine = EntryBadgeRenderer.nameWithLevelLine(
-                EntryBadgeRenderer.nameWithShinyStar(displayName(entry), entry.shiny),
+                EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(displayName(entry), entry.shiny),
+                    EntryBadgeRenderer.isFusionmonRaw(entry.extraData["aspects"])
+                ),
                 // primaryType 为空时原代码退到普通系色，走统一入口要把这个 fallback 显式带上
                 // （`typeColor("")` 会落 else → 纯白，颜色就变了）
                 if (primaryType.isNotEmpty()) primaryType else "cobblemon.type.normal",
@@ -2751,7 +2765,10 @@ class AuctionScreen(
 
             val staticLines = mutableListOf<Pair<Text?, Int>>()
             staticLines.add(EntryBadgeRenderer.nameWithLevelLine(
-                EntryBadgeRenderer.nameWithShinyStar(displayName(entry), entry.shiny),
+                EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(displayName(entry), entry.shiny),
+                    EntryBadgeRenderer.isFusionmonRaw(entry.extraData["aspects"])
+                ),
                 primaryType, entry.level) to 0xFFFFFF)
             // 昵称行：**名字下面一行**、有才画（用户 2026-10-06 定）——
             // ⚠ 必须插在**名字行之后**（索引 0 那行会额外画公母/体型图标）

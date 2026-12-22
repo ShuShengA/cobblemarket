@@ -390,8 +390,12 @@ object ChatObjectPreview {
                 // 右侧信息行（服务端组装好随包下发；没有就只画大图）
                 listing = payload.listing,
                 // 名字行走**官方词条 key**（`cobblemon.species.<name>.name`）—— 与市场同一口径
-                name = if (payload.listing == null) null else EntryBadgeRenderer.nameWithShinyStar(
-                    Text.translatable(speciesNameKey(payload.speciesId)), payload.shiny
+                // Fusionmon 融合精灵在名字后加淡紫 ∞（拼进同一个 Text ⇒ 面板宽度自动算上它）
+                name = if (payload.listing == null) null else EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(
+                        Text.translatable(speciesNameKey(payload.speciesId)), payload.shiny
+                    ),
+                    EntryBadgeRenderer.isFusionmon(payload.aspects)
                 ),
                 auction = payload.auction,
                 pokemonKey = pokemonKey,

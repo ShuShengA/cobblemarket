@@ -2832,7 +2832,11 @@ class BuyOrderScreen(
         // 硬下限 = 拒绝原因输入框 240（±120，位置不动）；各留 12px 边距。
         val contentW = if (listing != null) {
             EntryBadgeRenderer.measureInfoLines(
-                listing, EntryBadgeRenderer.nameWithShinyStar(listingName, pending.shiny)
+                listing,
+                EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(listingName, pending.shiny),
+                    EntryBadgeRenderer.isFusionmon(listing.aspects)
+                )
             )
         } else {
             itemLines?.maxOfOrNull { textRenderer.getWidth(it) } ?: 0
@@ -2908,6 +2912,10 @@ class BuyOrderScreen(
             if (listing?.let { EntryBadgeRenderer.hasAltFusionMark(it.marks) } == true) {
                 EntryBadgeRenderer.drawAltFusionBadge(context, iconX, iconY, iconSize)
             }
+            // Fusionmon 融合徽章：左下角（与其它角标各占一角，不重叠）
+            if (listing?.let { EntryBadgeRenderer.isFusionmon(it.aspects) } == true) {
+                EntryBadgeRenderer.drawFusionmonBadge(context, iconX, iconY, iconSize)
+            }
 
             // 完整精灵信息行（与市场购买确认弹窗同一渲染器：名字★Lv/类型/性格特性/携带物/IVs 六行/卖家/价格）
             // ⚠ listing / listingName 在**函数开头（定宽之前）**已构造好 —— 弹窗宽度就是按它量的，这里复用
@@ -2919,7 +2927,10 @@ class BuyOrderScreen(
             context.enableScissor(dialogX, viewTop, dialogX + dialogW, viewBottom)
             EntryBadgeRenderer.drawInfoLines(
                 context, listingEntry,
-                EntryBadgeRenderer.nameWithShinyStar(listingName, pending.shiny),
+                EntryBadgeRenderer.withFusionMarker(
+                    EntryBadgeRenderer.nameWithShinyStar(listingName, pending.shiny),
+                    EntryBadgeRenderer.isFusionmon(listingEntry.aspects)
+                ),
                 // +62：图标占 +28~+55，留 6px 间隙后起名字行（与市场购买确认弹窗一致）
                 centerX, viewTop - reviewScroll, dividerW = dialogW - 156, maxWidth = dialogW - 24,
                 // 弹窗：鼠标能自由移动 ⇒ 停在证章行（有「+N」时）补一个全部证章的二级窗。

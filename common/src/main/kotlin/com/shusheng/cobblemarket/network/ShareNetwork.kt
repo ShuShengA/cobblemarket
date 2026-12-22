@@ -7,6 +7,7 @@ import com.shusheng.cobblemarket.CobbleMarket
 import com.shusheng.cobblemarket.config.CobbleMarketConfig
 import com.shusheng.cobblemarket.platform.registerC2S
 import com.shusheng.cobblemarket.platform.sendToPlayer
+import com.shusheng.cobblemarket.util.FusionmonCompat
 import com.shusheng.cobblemarket.util.ItemNameText
 import com.shusheng.cobblemarket.util.PlayerNameText
 import com.shusheng.cobblemarket.util.PokemonSize
@@ -411,10 +412,15 @@ object ShareNetwork {
                 )
             )
             .append(Text.literal("]").formatted(Formatting.GRAY))
+        // Fusionmon 融合标识：淡紫 ∞ 放名字前（闪光 ★ 之后）；没装 Fusionmon 时保持原样
+        val fusionPrefix: Text = if (FusionmonCompat.isFusion(pokemon)) {
+            Text.literal(FusionmonCompat.SYMBOL + " ")
+                .styled { it.withColor(FusionmonCompat.COLOR) }
+        } else Text.literal("")
         return if (pokemon.shiny) {
-            Text.literal("").append(Text.literal("★ ").formatted(Formatting.GOLD)).append(nameText)
+            Text.literal("").append(Text.literal("★ ").formatted(Formatting.GOLD)).append(fusionPrefix).append(nameText)
         } else {
-            Text.literal("").append(nameText)
+            Text.literal("").append(fusionPrefix).append(nameText)
         }
     }
 

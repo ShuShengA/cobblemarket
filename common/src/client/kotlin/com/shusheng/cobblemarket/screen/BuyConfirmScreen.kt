@@ -193,8 +193,12 @@ class BuyConfirmScreen(private val entry: ListingEntry) : Screen(Text.translatab
 
         // 完整信息行（与市场列表悬停 tooltip 结构一致）：名字★Lv / 类型 / 性格特性 / 携带物 / IV / 技能 / 证章 / 卖家 / 价格
         // 内容比可视区高时**可滚动**（scissor 裁剪 + 起始 y 减偏移），按钮始终贴底够得着
-        val name = EntryBadgeRenderer.nameWithShinyStar(
-            if (displayName.isNotEmpty()) displayName else entry.species, entry.shiny)
+        val name = EntryBadgeRenderer.withFusionMarker(
+            EntryBadgeRenderer.nameWithShinyStar(
+                if (displayName.isNotEmpty()) displayName else entry.species, entry.shiny
+            ),
+            EntryBadgeRenderer.isFusionmon(entry.aspects)
+        )
         val viewTop = infoTop
         val viewBottom = height - infoBottomH - 8
         infoScroll = infoScroll.coerceIn(0, infoMaxScroll())
