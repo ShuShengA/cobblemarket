@@ -258,6 +258,7 @@ class PurpleCardApplyConditionsScreen : Screen(CardNames.label("cobblemarket.op.
             overdueFreeze = p?.overdueFreeze ?: 14,
             overdueBadDebt = p?.overdueBadDebt ?: 30,
             shareCooldownSeconds = p?.shareCooldownSeconds ?: 10,
+            photoCooldownSeconds = p?.photoCooldownSeconds ?: 60,
             photoEnabled = p?.photoEnabled ?: true,
             photoCaptureEnabled = p?.photoCaptureEnabled ?: true,
             teleportEnabled = p?.teleportEnabled ?: true,

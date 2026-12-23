@@ -357,6 +357,7 @@ class FinanceConfigScreen : Screen(Text.translatable("cobblemarket.op.finance_co
             overdueFreeze = intOr("overdueFreeze", p?.overdueFreeze ?: 14),
             overdueBadDebt = intOr("overdueBadDebt", p?.overdueBadDebt ?: 30),
             shareCooldownSeconds = p?.shareCooldownSeconds ?: 10,
+            photoCooldownSeconds = p?.photoCooldownSeconds ?: 60,
             photoEnabled = p?.photoEnabled ?: true,
             photoCaptureEnabled = p?.photoCaptureEnabled ?: true,
             teleportEnabled = p?.teleportEnabled ?: true,

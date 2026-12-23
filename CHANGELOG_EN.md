@@ -11,6 +11,7 @@
 ### Changes
 
 - New "Per-trade counted cap" setting in the Meowth Bank config (default 200,000, 0 = unlimited): caps how much a single trade can count toward the borrowing limit, preventing high-price wash trades from inflating credit
+- Photo showcase cooldown is now its own setting (default 60 s): sending a photo to chat no longer shares the cooldown with Pokémon / item / ID card showcases (still 10 s)
 
 ### Fixes
 

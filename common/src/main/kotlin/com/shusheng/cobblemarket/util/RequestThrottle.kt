@@ -46,6 +46,17 @@ object RequestThrottle {
     }
 
     /**
+     * 距离下次允许还要等多少**秒**（向上取整，至少 1）—— 被 [allow] 拒后给玩家看「还剩多久」用。
+     * 没有记录 / 冷却已过 = 0。与 [allow] 同一个 key 与时钟（nanoTime 单调时钟）。
+     */
+    fun remainingSeconds(playerUuid: UUID, key: String, minIntervalMs: Long): Long {
+        val last = lastRequest["$playerUuid:$key"] ?: return 0L
+        val remainNanos = minIntervalMs * 1_000_000L - (System.nanoTime() - last)
+        if (remainNanos <= 0L) return 0L
+        return ((remainNanos + 999_999_999L) / 1_000_000_000L).coerceAtLeast(1L)
+    }
+
+    /**
      * 节流判定，**命中时给玩家一条提示 + 失败音**。
      *
      * ⚠ **静默丢弃会让玩家以为界面坏了**：2026-09-26 用户报「点购买后界面关了、没有任何反应」，

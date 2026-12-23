@@ -69,6 +69,12 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
      */
     private val SHARE_COOLDOWN_DEF = NumDef("cobblemarket.op.scfg_share_cooldown", true)
 
+    /**
+     * 「照片展示冷却（秒）」行 —— **紧挨展示冷却下方**（2026-12-24 用户要求：两个展示冷却配置放到一起）。
+     * 与 [SHARE_COOLDOWN_DEF] 一样不在 [numDefs] 里，建控件 / 重排 / 刷新 / 渲染各要单独处理一处。
+     */
+    private val PHOTO_COOLDOWN_DEF = NumDef("cobblemarket.op.scfg_photo_cooldown", true)
+
     private val numFields = mutableMapOf<String, TextFieldWidget>()
     private val toggleButtons = mutableMapOf<String, NineSliceButton>()
     // 每个数字输入框后的重置按钮（恢复该行为服务端快照值）
@@ -79,9 +85,10 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
     // 编辑只改本地状态：开关的本地值（保存时提交，快照刷新时重置）
     private val localToggles = mutableMapOf<String, Boolean>()
     private var savedToastUntil = 0L
-    // +8 = 喵喵银行 / RP / 精灵市场 / 物品市场 / 拍卖场 / 求购单六个入口行
-    //       + ID 卡背景图行 + 展示冷却行（后两行不在 numDefs 里，见 ID_CARD_DEF / SHARE_COOLDOWN_DEF）
-    private val totalRows = numDefs.size + toggleDefs.size + 8
+    // +9 = 喵喵银行 / RP / 精灵市场 / 物品市场 / 拍卖场 / 求购单六个入口行
+    //       + ID 卡背景图行 + 展示冷却行 + 照片展示冷却行
+    //       （后三行不在 numDefs 里，见 ID_CARD_DEF / SHARE_COOLDOWN_DEF / PHOTO_COOLDOWN_DEF）
+    private val totalRows = numDefs.size + toggleDefs.size + 9
     private var financeOpenButton: NineSliceButton? = null
     private var pointsOpenButton: NineSliceButton? = null
     private var pokemonMarketOpenButton: NineSliceButton? = null
@@ -275,6 +282,8 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
         // 展示冷却：**排在 ID 卡背景图之后、喵喵银行入口之前**（列表最末的配置行；见 SHARE_COOLDOWN_DEF）。
         // 同样必须**先建出控件**再 rebuildPositions，否则占不到 row、后面所有行整体上移一格。
         buildNumRow(SHARE_COOLDOWN_DEF, "shareCooldown")
+        // 照片展示冷却：紧挨展示冷却下方（两个展示冷却放一起；见 PHOTO_COOLDOWN_DEF）
+        buildNumRow(PHOTO_COOLDOWN_DEF, "photoCooldown")
         rebuildPositions()
         // 确认弹窗关闭/resize 走 clearChildren+init 重建：恢复未提交的编辑，且不重新请求快照
         // （请求会把本地编辑的开关状态冲回服务端旧值——蛋交易确认后按钮图标变回关就是这个原因）
@@ -346,9 +355,10 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
         row++
         // 悬停窗能力值开关（1.3.6）：**按功能开发顺序排在 RP 之后、界面杂项之前**
         toggleDefs.forEach { (_, key) -> placeToggle(key) }
-        // 界面杂项排最后（ID 卡背景图 / 展示冷却）
+        // 界面杂项排最后（ID 卡背景图 / 展示冷却 / 照片展示冷却）
         placeNumField(ID_CARD_DEF, "idCardBackground")
         placeNumField(SHARE_COOLDOWN_DEF, "shareCooldown")
+        placeNumField(PHOTO_COOLDOWN_DEF, "photoCooldown")
     }
 
     // ── 快照 → 界面刷新 ──
@@ -381,6 +391,13 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
         numFields["shareCooldown"]?.let { f ->
             if (focused !== f) {
                 f.text = payload.shareCooldownSeconds.toString()
+                f.setCursor(0, false)
+            }
+        }
+        // 照片展示冷却同样不在 numDefs 里（见 PHOTO_COOLDOWN_DEF），单独刷一次
+        numFields["photoCooldown"]?.let { f ->
+            if (focused !== f) {
+                f.text = payload.photoCooldownSeconds.toString()
                 f.setCursor(0, false)
             }
         }
@@ -430,6 +447,7 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
         "overdueFreeze" -> (payload?.overdueFreeze ?: 14).toDouble()
         "overdueBadDebt" -> (payload?.overdueBadDebt ?: 30).toDouble()
         "shareCooldown" -> (payload?.shareCooldownSeconds ?: 10).toDouble()
+        "photoCooldown" -> (payload?.photoCooldownSeconds ?: 60).toDouble()
         else -> 0.0
     }
 
@@ -567,6 +585,8 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
             overdueBadDebt = p?.overdueBadDebt ?: 30,
             // 展示冷却（秒）：输入框空/非法回退旧值，范围由服务端 setter 再钳一次
             shareCooldownSeconds = intOr("shareCooldown", p?.shareCooldownSeconds ?: 10).coerceIn(1, 3600),
+            // 照片展示冷却（秒）：与普通展示冷却独立；回退/钳法与展示冷却相同
+            photoCooldownSeconds = intOr("photoCooldown", p?.photoCooldownSeconds ?: 60).coerceIn(1, 3600),
             pokemonMarketEnabled = p?.pokemonMarketEnabled ?: true,
             itemMarketEnabled = p?.itemMarketEnabled ?: true,
             auctionEnabled = p?.auctionEnabled ?: true,
@@ -902,6 +922,7 @@ class ServerConfigScreen : Screen(Text.translatable("cobblemarket.op.server_conf
         // 界面杂项排最后（ID 卡背景图 / 展示冷却）
         drawNumRow(ID_CARD_DEF, "idCardBackground")
         drawNumRow(SHARE_COOLDOWN_DEF, "shareCooldown")
+        drawNumRow(PHOTO_COOLDOWN_DEF, "photoCooldown")
         // 底部提示 / 保存成功 toast（1.5 秒）
         if (System.currentTimeMillis() < savedToastUntil) {
             context.drawCenteredTextWithShadow(textRenderer,

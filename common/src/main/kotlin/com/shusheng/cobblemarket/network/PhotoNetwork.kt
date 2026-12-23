@@ -244,8 +244,10 @@ class PhotoDataPayload(
  * 确认后发到全服聊天；其他玩家在聊天里悬停那条播报即可看到相框里的照片。
  *
  * 与精灵 / 物品展示的关系：
- * - **照片算「展示」**（用户 2026-11-20 定）⇒ 共用 [CobbleMarketConfig.shareEnabled] 开关与
- *   `shareCooldownSeconds` 冷却（同一个 RequestThrottle key `share`，两条命令互相占用冷却）
+ * - **照片算「展示」**（用户 2026-11-20 定）⇒ 共用 [CobbleMarketConfig.shareEnabled] 开关；
+ *   冷却自 2026-12-24 起**独立**：[CobbleMarketConfig.photoCooldownSeconds] + 自己的节流 key `photo_share`
+ *   （此前与精灵 / 物品 / ID 卡展示共用 shareCooldownSeconds / key `share`、互相占用）
+ * - ⚠ 照片**打赏**仍与普通展示共用 `shareCooldownSeconds` / key `share`（只拆了照片展示）
  * - 数据不走聊天消息本身：消息只挂一个 `/cobblemarket photo <id>` 的 clickEvent 供客户端识别，
  *   照片字节由客户端悬停时按需向服务端请求（与拍卖 / 分享大图同一条路）
  *
@@ -324,10 +326,16 @@ object PhotoNetwork {
                     sendToPlayer(player, MarketResultPayload(false, Text.translatable("cobblemarket.photo.disabled")))
                     return@execute
                 }
-                // 冷却与精灵 / 物品 / ID 卡展示共用（照片算展示，用户 2026-11-20 定）
-                val cooldownMs = CobbleMarketConfig.shareCooldownSeconds.coerceIn(1, 3600) * 1000L
-                if (!RequestThrottle.allow(player.uuid, "share", cooldownMs)) {
-                    sendToPlayer(player, MarketResultPayload(false, Text.translatable("cobblemarket.share.cooldown")))
+                // 照片展示**独立冷却**（2026-12-24，用户定）：photoCooldownSeconds + 自己的节流 key ——
+                // 不与精灵 / 物品 / ID 卡展示（shareCooldownSeconds / key `share`）互相占用
+                val cooldownMs = CobbleMarketConfig.photoCooldownSeconds.coerceIn(1, 3600) * 1000L
+                if (!RequestThrottle.allow(player.uuid, "photo_share", cooldownMs)) {
+                    // 括号里给**剩余**秒数（动态），不是配置值 —— 不然玩家以为还要等满额
+                    val remain = RequestThrottle.remainingSeconds(player.uuid, "photo_share", cooldownMs)
+                    sendToPlayer(
+                        player,
+                        MarketResultPayload(false, Text.translatable("cobblemarket.share.cooldown", remain))
+                    )
                     return@execute
                 }
                 if (!isValidPhotoJpeg(payload.bytes)) {
@@ -434,8 +442,8 @@ object PhotoNetwork {
      * ⚠ RP 打赏需要 `pointsEnabled` 与 `pointsMarketEnabled` 两个开关都开（玩家间 RP 交易）。
      */
     private fun handlePhotoTip(server: MinecraftServer, player: ServerPlayerEntity, payload: TipPhotoPayload) {
-        fun fail(key: String) =
-            sendToPlayer(player, MarketResultPayload(false, Text.translatable(key)))
+        fun fail(key: String, vararg args: Any) =
+            sendToPlayer(player, MarketResultPayload(false, Text.translatable(key, *args)))
 
         // 封禁拦截（打赏者侧，与市场买 / 上架同口径）：被封禁的玩家不能打赏别人
         val banNow = System.currentTimeMillis()
@@ -476,9 +484,12 @@ object PhotoNetwork {
         BanState.get(server).getBanInfo(owner, banNow)?.let {
             return fail("cobblemarket.tip.owner_banned")
         }
+        // 打赏仍与精灵 / 物品 / ID 卡展示共用 shareCooldownSeconds（key `share`）——
+        // 只把**照片展示**（发到聊天）拆成独立冷却（photoCooldownSeconds / key `photo_share`）
         val cooldownMs = CobbleMarketConfig.shareCooldownSeconds.coerceIn(1, 3600) * 1000L
         if (!RequestThrottle.allow(player.uuid, "share", cooldownMs)) {
-            return fail("cobblemarket.share.cooldown")
+            // 括号里给**剩余**秒数（动态）
+            return fail("cobblemarket.share.cooldown", RequestThrottle.remainingSeconds(player.uuid, "share", cooldownMs))
         }
         if (!CurrencyService.remove(player, currency, amount)) {
             return fail("cobblemarket.tip.insufficient")

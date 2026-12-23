@@ -164,7 +164,12 @@ object ShareNetwork {
                 // 冷却**必须回包**：静默丢弃会让玩家以为分享坏了（点了没反应、聊天里也没消息）
                 val cooldownMs = CobbleMarketConfig.shareCooldownSeconds.coerceIn(1, 3600) * 1000L
                 if (!RequestThrottle.allow(player.uuid, "share", cooldownMs)) {
-                    sendToPlayer(player, MarketResultPayload(false, Text.translatable("cobblemarket.share.cooldown")))
+                    // 括号里给**剩余**秒数（动态）
+                    val remain = RequestThrottle.remainingSeconds(player.uuid, "share", cooldownMs)
+                    sendToPlayer(
+                        player,
+                        MarketResultPayload(false, Text.translatable("cobblemarket.share.cooldown", remain))
+                    )
                     return@execute
                 }
                 // 这次分享的大图快照 id：消息里挂的识别指令与缓存共用它

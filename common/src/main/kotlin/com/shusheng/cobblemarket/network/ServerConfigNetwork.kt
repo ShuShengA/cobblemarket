@@ -132,6 +132,8 @@ data class ServerConfigDataPayload(
     val teleportEnabled: Boolean,
     /** 单笔计入额上限（0 = 不限制，默认 200000）：单笔成交计入借款额度的封顶（防高价对刷刷额度） */
     val tradeCountedCap: Long,
+    /** 照片展示冷却（秒）：独立于 shareCooldownSeconds；1~3600，默认 60（2026-12-24） */
+    val photoCooldownSeconds: Int,
 ) : CustomPayload {
     override fun getId() = ID
     companion object {
@@ -213,6 +215,7 @@ data class ServerConfigDataPayload(
                 b.writeBoolean(p.photoCaptureEnabled)
                 b.writeBoolean(p.teleportEnabled)
                 b.writeLong(p.tradeCountedCap)
+                b.writeInt(p.photoCooldownSeconds)
             },
             // 读端用具名参数，读写字段顺序必须一致
             { b -> ServerConfigDataPayload(
@@ -291,6 +294,7 @@ data class ServerConfigDataPayload(
                 photoCaptureEnabled = b.readBoolean(),
                 teleportEnabled = b.readBoolean(),
                 tradeCountedCap = b.readLong(),
+                photoCooldownSeconds = b.readInt(),
             ) }
         )
     }
@@ -394,6 +398,8 @@ data class SaveServerConfigPayload(
     val teleportEnabled: Boolean,
     /** 单笔计入额上限（0 = 不限制，默认 200000）：单笔成交计入借款额度的封顶（防高价对刷刷额度） */
     val tradeCountedCap: Long,
+    /** 照片展示冷却（秒）：独立于 shareCooldownSeconds；1~3600，默认 60（2026-12-24） */
+    val photoCooldownSeconds: Int,
 ) : CustomPayload {
     override fun getId() = ID
     companion object {
@@ -475,6 +481,7 @@ data class SaveServerConfigPayload(
                 b.writeBoolean(p.photoCaptureEnabled)
                 b.writeBoolean(p.teleportEnabled)
                 b.writeLong(p.tradeCountedCap)
+                b.writeInt(p.photoCooldownSeconds)
             },
             // 读端用具名参数，读写字段顺序必须一致
             { b -> SaveServerConfigPayload(
@@ -553,6 +560,7 @@ data class SaveServerConfigPayload(
                 photoCaptureEnabled = b.readBoolean(),
                 teleportEnabled = b.readBoolean(),
                 tradeCountedCap = b.readLong(),
+                photoCooldownSeconds = b.readInt(),
             ) }
         )
     }
@@ -680,6 +688,7 @@ object ServerConfigNetwork {
         photoCaptureEnabled = CobbleMarketConfig.photoCaptureEnabled,
         teleportEnabled = CobbleMarketConfig.teleportEnabled,
         tradeCountedCap = CobbleMarketConfig.tradeCountedCap,
+        photoCooldownSeconds = CobbleMarketConfig.photoCooldownSeconds,
     )
 
     /** 批量应用（钳制规则与各 setter 一致）；eggTrading 走既有 setter（含 save，重复落盘无害） */
@@ -706,6 +715,7 @@ object ServerConfigNetwork {
         CobbleMarketConfig.setTradePairWindowDays(p.tradePairWindowDays)
         CobbleMarketConfig.setTradePairMaxTrades(p.tradePairMaxTrades)
         CobbleMarketConfig.setTradeCountedCap(p.tradeCountedCap)
+        CobbleMarketConfig.setPhotoCooldownSeconds(p.photoCooldownSeconds)
         CobbleMarketConfig.setPurpleCardCount(p.purpleCardCount)
         CobbleMarketConfig.setPurpleCardCreditLimit(p.purpleCardCreditLimit)
         CobbleMarketConfig.setPurpleCardSelfApply(p.purpleCardSelfApply)
