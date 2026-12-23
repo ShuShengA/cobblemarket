@@ -15,6 +15,7 @@
 ### Fixes
 
 - Fixed a false "Market data save failed" alert when no data actually changed (gacha prizes kept in Pending Claims, claiming nothing, or deleting blacklist / price-limit / shop-snapshot entries that did not exist)
+- Fixed the local photo album still showing / writing the previous account's data after switching accounts in-game (it now reloads using the new account's UUID)
 
 ## 1.4.2 (released)
 

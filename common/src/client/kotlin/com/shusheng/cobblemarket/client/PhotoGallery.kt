@@ -81,10 +81,27 @@ object PhotoGallery {
      */
     private var accountDirCache: File? = null
 
+    /** 当前缓存属于哪个账号（游戏内切账号检测用；见 [syncAccount]） */
+    private var accountUuidCache: UUID? = null
+
+    /**
+     * 账号变了就作废缓存 —— 游戏内切账号（如 IAS 模组）会改 `session`，但客户端不会重启，
+     * 不清的话会继续用上一个账号的目录 / 索引 / 损坏表（还会写进上一个账号的目录）。
+     */
+    private fun syncAccount() {
+        val uuid = currentAccountUuid()
+        if (uuid == accountUuidCache) return
+        accountUuidCache = uuid
+        accountDirCache = null
+        entries = null
+        broken.clear()
+    }
+
     private fun dir(): File {
+        syncAccount()
         accountDirCache?.let { return it }
         val root = configDir().resolve("cobblemarket/gallery").toFile()
-        val uuid = currentAccountUuid()
+        val uuid = accountUuidCache
         val target = if (uuid != null) File(root, uuid.toString()) else root
         if (uuid != null) migrateLegacyGallery(root, target)
         accountDirCache = target
@@ -316,6 +333,7 @@ object PhotoGallery {
     // ── 索引读写 ──
 
     private fun load(): MutableList<Entry> {
+        syncAccount()
         entries?.let { return it }
         val out = ArrayList<Entry>()
         val file = indexFile()
