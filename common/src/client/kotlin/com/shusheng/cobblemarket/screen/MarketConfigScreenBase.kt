@@ -58,6 +58,10 @@ abstract class MarketConfigScreenBase(private val screenTitle: Text) : Screen(sc
     private var cancelButton: NineSliceButton? = null
     private var scrollOffset = 0
     private var savedToastUntil = 0L
+    /** 本次保存提交的时长档位原始文本（与回发快照对比：服务端规范化过则行标签黄 8 秒 + 底部黄字，照 FinanceConfigScreen） */
+    private var submittedDurationsText: String? = null
+    /** 保存后被服务器规范化的字段 → 黄色标记到期时间戳（8 秒行标签变色，无文案零宽度风险） */
+    private val adjustedUntil = mutableMapOf<String, Long>()
 
     private val totalRows get() = numDefs.size + toggleDefs.size
 
@@ -101,6 +105,14 @@ abstract class MarketConfigScreenBase(private val screenTitle: Text) : Screen(sc
                 }
             }
             field.setMaxLength(if (isDurations) 60 else 10)
+            if (isDurations) {
+                // 时长档位有规范化规则（5~10080 分钟 / 去重升序 / 最多 8 个）：悬停提示说清楚（照金融界面存款利率 tooltip）
+                field.setTooltip(
+                    net.minecraft.client.gui.tooltip.Tooltip.of(
+                        Text.translatable("cobblemarket.op.scfg_auction_durations_tip")
+                    )
+                )
+            }
             numFields[key] = field
             addSelectableChild(field)
             addDrawableChild(field)
@@ -225,6 +237,16 @@ abstract class MarketConfigScreenBase(private val screenTitle: Text) : Screen(sc
         }
         localToggles.clear()
         toggleDefs.forEach { (_, key) -> toggleButtons[key]?.iconLeft = toggleIconFor(key, payload) }
+        // 时长档位：提交的原始文本 ≠ 回发快照（服务端做过钳制 / 去重 / 升序）→
+        // 行标签黄 8 秒 + 底部黄字说明（照 FinanceConfigScreen 的日利率钳制反馈）
+        val submittedDurations = submittedDurationsText
+        if (submittedDurations != null) {
+            if (submittedDurations.trim() != payload.auctionDurations) {
+                adjustedUntil["auctionDurations"] = System.currentTimeMillis() + 8000
+                savedToastUntil = 0L   // 掐掉绿 toast，让底部黄字优先显示
+            }
+            submittedDurationsText = null
+        }
     }
 
     private fun snapshotText(key: String, payload: ServerConfigDataPayload?): String {
@@ -309,6 +331,9 @@ abstract class MarketConfigScreenBase(private val screenTitle: Text) : Screen(sc
     /** 保存：本界面字段提交编辑值，其余字段回填快照（服务器整包保存，不能冲掉别处） */
     private fun save() {
         val p = ServerConfigScreen.latest
+        // 记录时长档位原始文本（回发时对比是否被服务端规范化）；点保存视为读完上次的黄色标记
+        submittedDurationsText = numFields["auctionDurations"]?.text
+        adjustedUntil.clear()
         var out = serverConfigPayloadBase(p)
         numDefs.forEach { (_, key) ->
             val text = numFields[key]?.text.orEmpty()
@@ -562,13 +587,15 @@ abstract class MarketConfigScreenBase(private val screenTitle: Text) : Screen(sc
             if (row in scrollOffset until scrollOffset + getMaxVisibleRows()) {
                 val rowY = startY + (row - scrollOffset) * rowHeight
                 drawRowLine(rowY)
+                // 保存后被服务器规范化的字段：标签黄色 8 秒（照金融界面，无文案，中英零宽度风险）
+                val labelColor = if (System.currentTimeMillis() < (adjustedUntil[key] ?: 0L)) 0xFFFF55 else 0xFFFFFF
                 context.drawTextWithShadow(
                     textRenderer,
                     TextUtil.truncateStyled(
                         CardNames.label(def.labelKey),
                         ConfigFieldLayout.configLabelWidth(textRenderer, dialogW, key, def.labelKey)
                     ),
-                    dialogX + 10, rowY + 7, 0xFFFFFF
+                    dialogX + 10, rowY + 7, labelColor
                 )
             }
             row++
@@ -576,12 +603,18 @@ abstract class MarketConfigScreenBase(private val screenTitle: Text) : Screen(sc
         toggleDefs.forEach { (labelKey, _) -> drawToggleRow(labelKey) }
         numDefs.forEach { (def, key) -> drawNumRow(def, key) }
 
-        // 底部提示：保存成功 toast（服务端回发快照即视为成功）
+        // 底部提示：保存成功 toast（服务端回发快照即视为成功）；时长档位被规范化时黄字优先（照金融界面）
         if (System.currentTimeMillis() < savedToastUntil) {
             context.drawCenteredTextWithShadow(
                 textRenderer,
                 Text.translatable("cobblemarket.op.scfg_saved"),
                 centerX, dialogY() + dialogH() - 42, 0x55FF55
+            )
+        } else if (System.currentTimeMillis() < (adjustedUntil["auctionDurations"] ?: 0L)) {
+            context.drawCenteredTextWithShadow(
+                textRenderer,
+                Text.translatable("cobblemarket.op.scfg_auction_durations_clamped").formatted(Formatting.YELLOW),
+                centerX, dialogY() + dialogH() - 42, 0xFFFFFF
             )
         }
         // 滚动条（共享实例；几何由 draw 记下供拖动换算）

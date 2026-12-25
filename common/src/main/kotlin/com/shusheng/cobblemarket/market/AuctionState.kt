@@ -200,6 +200,37 @@ class AuctionState private constructor() : PersistentState() {
     private val warnEndsAt = mutableMapOf<UUID, Long>()
     private val warnKnockCount = mutableMapOf<UUID, Int>()
 
+    // 快结束全服聊天播报状态（2026-12-25；内存即可：重启后已播阶段会重来 —— 最坏某场再补播一次，无害）
+    private class EndingNoticeState(val initialDurationMs: Long, var fired: Int = 0)
+    private val endingNotices = mutableMapOf<UUID, EndingNoticeState>()
+
+    /**
+     * 该拍卖本 tick 是否该发「快结束全服播报」：按**总时长比例**提醒两次 ——
+     * 剩余 ≤ 1/2 时第 1 次、剩余 ≤ 1/5 时第 2 次；每阶段每场只播一次（反狙击延长不重播）。
+     *
+     * - 初始总时长（首次看到时的 `endsAt - createdAt`，即创建后 1 秒内）≤ 5 分钟的短档位**整场不播** ——
+     *   开这种拍卖就是喊当前在线的人来抢，上架播报已经够了
+     * - 阈值按**当前**总时长（`endsAt - createdAt`）算：被反狙击延长后「还剩 1/5」的时点顺延
+     * - 一次只播一声：若因重启等原因两个阶段都没播过、而剩余已经 ≤ 1/5，只补第 2 声（fired 直接记 2）
+     */
+    fun pollEndingNotice(auction: AuctionListing, now: Long): Boolean {
+        val state = endingNotices.getOrPut(auction.id) {
+            EndingNoticeState(auction.endsAt - auction.createdAt)
+        }
+        if (state.initialDurationMs <= ENDING_NOTICE_MIN_DURATION_MS) return false
+        val remaining = auction.endsAt - now
+        if (remaining <= 0) return false
+        val total = auction.endsAt - auction.createdAt
+        val eligible = when {
+            remaining * 5 <= total -> 2
+            remaining * 2 <= total -> 1
+            else -> 0
+        }
+        if (state.fired >= eligible) return false
+        state.fired = eligible
+        return true
+    }
+
     /** 轮询该拍卖当前应敲的警告声次（1/2/3；0 = 无需敲）。每个结束时刻每声只返回一次。
      *  三声节奏：剩 10s / 6s / 3s（紧凑间隔，第三声与结算落槌留出 3 秒间隙） */
     fun pollWarnKnock(id: UUID, endsAt: Long, now: Long): Int {
@@ -311,6 +342,7 @@ class AuctionState private constructor() : PersistentState() {
             auctions.remove(auction.id)
             warnEndsAt.remove(auction.id)
             warnKnockCount.remove(auction.id)
+            endingNotices.remove(auction.id)
         }
         if (settled.isNotEmpty()) markDirty()
         return settled
@@ -338,6 +370,7 @@ class AuctionState private constructor() : PersistentState() {
         auctions.remove(auction.id)
         warnEndsAt.remove(auction.id)
         warnKnockCount.remove(auction.id)
+        endingNotices.remove(auction.id)
         markDirty()
         return true
     }
@@ -395,6 +428,9 @@ class AuctionState private constructor() : PersistentState() {
     }
 
     companion object {
+        /** 快结束全服播报的短档位下限：初始总时长 ≤ 5 分钟的拍卖整场不播（开这种拍卖是喊当前在线的人，上架播报已足够） */
+        private const val ENDING_NOTICE_MIN_DURATION_MS = 5 * 60 * 1000L
+
         private val TYPE = PersistentState.Type(
             { AuctionState() },
             { nbt, _ ->

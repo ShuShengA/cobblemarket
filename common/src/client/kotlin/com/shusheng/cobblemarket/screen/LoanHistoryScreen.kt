@@ -19,6 +19,7 @@ import net.minecraft.client.MinecraftClient
 import net.minecraft.client.gui.DrawContext
 import net.minecraft.client.gui.Drawable
 import net.minecraft.client.gui.screen.Screen
+import net.minecraft.client.gui.widget.TextFieldWidget
 import net.minecraft.text.Text
 import net.minecraft.util.Formatting
 import net.minecraft.util.Identifier
@@ -47,10 +48,36 @@ class LoanHistoryScreen(private val showAll: Boolean = false) :
     // 全部借款历史（OP）的「全部/坏账」tab（照 BuyOrderScreen tab 模式）
     private var showBadDebtOnly = false
     private val tabButtons = mutableListOf<NineSliceButton>()
+    /** 搜索框（2026-12-25，仅全部借款历史有，纯客户端本地过滤）：搜玩家名 */
+    private var searchField: TextFieldWidget? = null
 
-    /** 显示列表：坏账 tab 只筛 BAD_DEBT（tab 仅 OP 全服流水可用） */
-    private fun displayEntries(): List<LoanHistoryEntry> =
+    /** 坏账 tab 过滤后的列表（不含搜索词）—— 空态判定要区分「本来就没有」与「搜索无结果」 */
+    private fun tabEntries(): List<LoanHistoryEntry> =
         if (showBadDebtOnly) entries.filter { it.status == "BAD_DEBT" } else entries
+
+    /** 显示列表：坏账 tab 过滤 + 搜索框（玩家名，大小写不敏感包含） */
+    private fun displayEntries(): List<LoanHistoryEntry> {
+        val q = searchField?.text?.trim().orEmpty()
+        val list = tabEntries()
+        return if (q.isEmpty()) list else list.filter { it.playerName.contains(q, ignoreCase = true) }
+    }
+
+    /**
+     * 搜索框只在「全部借款历史」（全服流水、有多个玩家）出现 ——
+     * 个人「借款历史」服务端只发本人的记录，所有人名都是自己，搜玩家名没有意义。
+     * 判据与「全部/坏账」tab 相同（全服流水 = showAll + FINANCE）。
+     */
+    private fun hasSearchBox(): Boolean = showAll && ClientPermissionCache.has(MarketPermissions.FINANCE)
+
+    /**
+     * 列表起始 y：有搜索框（全部借款历史）时照精灵市场布局 —— 搜索框 y=44、分割线 64、列表 68；
+     * 没有搜索框（个人借款历史）维持原布局（分割线 41、列表 48）。
+     * 渲染 / 行按钮 / 滚轮三处必须都走这里，别各写各的。
+     */
+    private fun listStartY(): Int = if (hasSearchBox()) LIST_START_Y else ORIGINAL_LIST_START_Y
+
+    /** 分割线 y：有搜索框时在搜索框与列表之间（64），否则维持原 41 */
+    private fun dividerY(): Int = if (hasSearchBox()) DIVIDER_Y else ORIGINAL_DIVIDER_Y
 
     // ── 撤销坏账二次确认弹窗（照蛋交易确认弹窗模板：5 秒冷静期 + 红白双色说明） ──
     private var revokeEntry: LoanHistoryEntry? = null
@@ -71,6 +98,26 @@ class LoanHistoryScreen(private val showAll: Boolean = false) :
             iconTexW = 48, iconTexH = 48, iconScale = 0.25f,
             tooltip = Text.translatable("cobblemarket.gui.back")
         ))
+
+        // 搜索框（2026-12-25）：只在全部借款历史出现，纯客户端本地过滤（数据已全量下发），搜玩家名。
+        // 打字不发网络请求；过滤变化要重建行按钮（见 listener 注释）
+        val savedSearch = searchField?.text ?: ""
+        if (hasSearchBox()) {
+            val field = TextFieldWidget(textRenderer, leftX + 2, SEARCH_Y, panelWidth - 4, 16, Text.literal(""))
+            field.setMaxLength(48)
+            field.setPlaceholder(TextUtil.fieldHint(field, "cobblemarket.loan_history.search_hint", "cobblemarket.loan_history.search_hint_short"))
+            field.setChangedListener {
+                scrollOffset = 0
+                // 坏账行的「撤销」按钮按 displayEntries() 的下标建 —— 过滤结果变了必须重建（否则错位 / 残留）
+                rebuildRowButtons()
+            }
+            searchField = field
+            addSelectableChild(field)
+            addDrawableChild(field)
+            field.text = savedSearch
+        } else {
+            searchField = null
+        }
 
         rebuildTabButtons()
         rebuildRowButtons()
@@ -157,7 +204,7 @@ class LoanHistoryScreen(private val showAll: Boolean = false) :
         if (!showAll || !ClientPermissionCache.isServerOwner()) return
         val leftX = width / 2 - panelWidth / 2
         val rowHeight = 24
-        val startY = 48
+        val startY = listStartY()
         val maxVisible = maxOf(3, (height - 48 - startY) / rowHeight)
         displayEntries().drop(scrollOffset).take(maxVisible).forEachIndexed { i, e ->
             if (e.status != "BAD_DEBT") return@forEachIndexed
@@ -179,6 +226,8 @@ class LoanHistoryScreen(private val showAll: Boolean = false) :
         revokeOpenedAt = System.currentTimeMillis()
         // 隐藏下层控件（弹窗打开期间不可交互；closeRevokeDialog 的 init 重建会恢复）
         rowButtons.forEach { it.visible = false }
+        // 搜索框同理：小窗口时弹窗顶边会压到它，且弹窗打开期间不该还能输入
+        searchField?.visible = false
 
         // 弹窗背景画在按钮之下（Drawable 在 children 之前渲染，照蛋交易弹窗）
         addDrawable(object : Drawable {
@@ -282,7 +331,7 @@ class LoanHistoryScreen(private val showAll: Boolean = false) :
 
         // 行背景（照 RepayScreen 行按钮列表惯例）
         val leftX = width / 2 - panelWidth / 2
-        val startY = 48
+        val startY = listStartY()
         val rowHeight = 24
         val maxVisible = maxOf(3, (height - 48 - startY) / rowHeight)
         // 悬停行：鼠标落在列表区域内才算（判据同权限管理界面：先框内、再除以行高）
@@ -316,25 +365,33 @@ class LoanHistoryScreen(private val showAll: Boolean = false) :
             width / 2, 14, 0xFFFFFF
         )
 
-        val startY = 48
+        // 列表起始 y 走 listStartY()（有搜索框时 68、无搜索框时原 48）：渲染 / 滚轮 / 行按钮三处同源
+        val startY = listStartY()
         val rowHeight = 24
         val dateFormat = SimpleDateFormat("MM-dd HH:mm")
         val panelHalf = panelWidth / 2
-        // 按钮行与第一条记录之间的分割线（按钮底 34、列表顶 48 → 线在正中 41）
-        drawPanelDivider(context, width / 2, 41)
+        // 分割线：有搜索框时在搜索框与列表之间（64，照精灵市场）；无搜索框时维持原 41
+        drawPanelDivider(context, width / 2, dividerY())
         val maxVisible = maxOf(3, (height - 48 - startY) / rowHeight)
 
-        scrollOffset = scrollOffset.coerceIn(0, maxOf(0, displayEntries().size - maxVisible))
+        val shown = displayEntries()
+        scrollOffset = scrollOffset.coerceIn(0, maxOf(0, shown.size - maxVisible))
 
-        if (displayEntries().isEmpty()) {
+        if (shown.isEmpty()) {
+            // tab 里本来有记录、只是搜索没匹配 → 专门的「没有匹配的记录」；本来没有记录仍走原空态
+            val emptyText = if (tabEntries().isNotEmpty()) {
+                Text.translatable("cobblemarket.history.search_empty")
+            } else {
+                Text.translatable(loadState.emptyKey("cobblemarket.loan_history.empty"))
+            }
             context.drawCenteredTextWithShadow(
                 textRenderer,
-                Text.translatable(loadState.emptyKey("cobblemarket.loan_history.empty")).formatted(Formatting.GRAY),
+                emptyText.formatted(Formatting.GRAY),
                 width / 2, startY + 20, 0xFFFFFF
             )
         }
 
-        val visibleEntries = displayEntries().drop(scrollOffset).take(maxVisible)
+        val visibleEntries = shown.drop(scrollOffset).take(maxVisible)
         visibleEntries.forEachIndexed { i, e ->
             val y = startY + i * rowHeight
             val time = dateFormat.format(Date(e.timestamp))
@@ -387,10 +444,10 @@ class LoanHistoryScreen(private val showAll: Boolean = false) :
         }
 
         // Scroll indicator
-        if (displayEntries().size > maxVisible) {
+        if (shown.size > maxVisible) {
             context.drawCenteredTextWithShadow(
                 textRenderer,
-                "${scrollOffset + 1}-${minOf(scrollOffset + maxVisible, displayEntries().size)} / ${displayEntries().size}",
+                "${scrollOffset + 1}-${minOf(scrollOffset + maxVisible, shown.size)} / ${shown.size}",
                 width / 2, height - 49, 0x888888
             )
         }
@@ -472,16 +529,40 @@ class LoanHistoryScreen(private val showAll: Boolean = false) :
         else -> 0xFFFFFF
     }
 
+    /**
+     * 点击空白失焦（含 TextFieldWidget 的新界面必做）：不做的话点空白退不出输入状态，E 键会被输入框吃掉。
+     * 先记「点之前焦点在不在输入框」再交给 super —— 让点击先落到控件上（点输入框内部不能误清）。
+     */
+    override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
+        val wasInInput = focused != null && focused === searchField
+        val result = super.mouseClicked(mouseX, mouseY, button)
+        if (wasInInput && searchField?.isMouseOver(mouseX, mouseY) != true) {
+            focused = null
+        }
+        return result
+    }
+
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontalAmount: Double, verticalAmount: Double): Boolean {
         val rowHeight = 24
-        // ⚠ 第一个 48 = **列表起始 y**（与渲染处 `val startY = 48` 同源），第二个 = 底部预留。
-        //    2026-09-22 排查"滚动后最后一行看不见"时确认：这里与渲染处算式**一致**（都是 height-96），
-        //    所以没出问题 —— 但两处都是**写死的**，改 startY 时必须一起改。
+        // ⚠ 第一个参数 = **列表起始 y**（与渲染处 `val startY = LIST_START_Y` 同源），第二个 48 = 底部预留。
+        //    2026-09-22 排查"滚动后最后一行看不见"时确认：这里与渲染处算式必须是同一个 startY。
         //    （SellSelectScreen 就是在同款坑上栽的：滚轮写死 96、渲染用 startY=100，差 4px 就少一行）
-        val maxVisible = maxOf(3, (height - 48 - 48) / rowHeight)
+        val maxVisible = maxOf(3, (height - 48 - listStartY()) / rowHeight)
         scrollOffset = (scrollOffset - verticalAmount.toInt()).coerceIn(0, maxOf(0, displayEntries().size - maxVisible))
         rebuildRowButtons()
         return true
+    }
+
+    private companion object {
+        /** 搜索框 y（照精灵市场 / 物品市场：表头行下方 44、高 16；仅全部借款历史显示） */
+        const val SEARCH_Y = 44
+        /** 有搜索框时的分割线 y：在搜索框（底 60）与列表（68）之间，照精灵市场 */
+        const val DIVIDER_Y = 64
+        /** 有搜索框时的列表起始 y（照精灵市场 68） */
+        const val LIST_START_Y = 68
+        /** 无搜索框（个人借款历史）的原布局：分割线 41、列表 48 */
+        const val ORIGINAL_DIVIDER_Y = 41
+        const val ORIGINAL_LIST_START_Y = 48
     }
 
     override fun resize(client: MinecraftClient, width: Int, height: Int) {

@@ -433,7 +433,8 @@ object AuctionNetwork {
             ))
         }
 
-        // 结束倒计时警告：每秒轮询活跃拍卖，向卖家/出价参与者定向发送渐强警告声
+        // 结束倒计时警告：每秒轮询活跃拍卖，向卖家/出价参与者定向发送渐强警告声；
+        // 同一轮里也做「快结束全服播报」（2026-12-25）：按总时长比例，剩余 1/2、1/5 时各全服（除卖家）播一次
         onServerTickEnd { server ->
             warnTick++
             if (warnTick < 20) return@onServerTickEnd
@@ -450,6 +451,11 @@ object AuctionNetwork {
                             sendToPlayer(p, AuctionWarnSoundPayload(auction.id, knock))
                         }
                     }
+                }
+                // 快结束全服播报：每阶段每场只播一次（反狙击延长不重播；≤5 分钟短档位整场不播 ——
+                // 见 AuctionState.pollEndingNotice）
+                if (state.pollEndingNotice(auction, now)) {
+                    announceAuctionEnding(server, auction, now)
                 }
             }
             // 到期结算走同一定时器：拍卖到期后 1 秒内自动结算并通知（落槌/铃声/聊天消息），
@@ -1179,7 +1185,63 @@ object AuctionNetwork {
         return extra
     }
 
-    // ── 拍卖创建全服聊天播报 ──
+    // ── 拍卖全服聊天播报：上架播报 / 快结束播报共用同一套「名字 + [点击出价]」拼装 ──
+
+    /** 拍品名：灰 `[` `]` + 名字（自带色：精灵属性色 / 物品稀有度色）+ 昵称 + 闪光前置金 ★。
+     *  ⚠ 名字**不带下划线**：MC 里下划线的语义是「可点击」，而名字点了什么都不做（纯悬停出大图）。
+     *  ⚠ 方括号与名字**平级**挂在空 literal 下 —— 带色的文字不能当父节点，否则名字会继承括号的灰色
+     *    （颜色写在段自己身上，见 CLAUDE.md「名字带色、陪衬文字不设色、段落平级」） */
+    private fun auctionNameText(auction: AuctionListing): Text {
+        // styled/append 只在 MutableText 上，speciesText 返回 Text，先包一层 literal 再摆平级段
+        val baseName: Text = Text.literal("")
+            .append(Text.literal("[").formatted(Formatting.GRAY))
+            // 名字后跟「（昵称）」（没有昵称则原样）—— ⚠ 必须留在这一层里：
+            //   它连同方括号一起在下面 `peekableAuctionName` 的 clickEvent 覆盖范围内，鼠标停在昵称上照样出大图
+            .append(
+                com.shusheng.cobblemarket.util.PokemonNickname.withNickname(
+                    auction.speciesText(),
+                    com.shusheng.cobblemarket.util.PokemonNickname.fromNbt(auction.pokemonNbt)
+                )
+            )
+            .append(Text.literal("]").formatted(Formatting.GRAY))
+        return TypeTextColors.withShinyStar(baseName, auction.type == AuctionType.POKEMON && auction.shiny)
+    }
+
+    /**
+     * 可悬停的拍品名：挂 `/cobblemarket auctionpeek <id>`（客户端那条是个**空分支**，点了什么都不做）。
+     * 唯一用途是让 `ChatObjectPreview` 顺着 clickEvent 认出「鼠标下是哪场拍卖」⇒ 悬停出大图。
+     * ⚠ **不能删**：识别全靠它，删了名字就悬停不出大图了（真能点的那条挂在 [点击出价] 上）。
+     * ⚠ 名字与 [点击出价] **各挂各的点击**，别再合并成一层：一层覆盖两段的话，名字就变成「点了会打开出价界面」。
+     *
+     * @param trailingSpace 名字后是否带一个**也挂着识别指令**的空格：
+     *   上架播报里名字后紧跟 [点击出价]，空格不挂指令的话鼠标从名字往右挪到按钮会**闪一下重出、并再叫一声**
+     *   （2026-10-06 用户实测报出）；快结束播报里名字后面是普通文案（词条自带空格），传 false 免得双空格。
+     */
+    private fun peekableAuctionName(auction: AuctionListing, trailingSpace: Boolean = true): Text {
+        val out = Text.literal("").append(auctionNameText(auction))
+        if (trailingSpace) out.append(Text.literal(" "))
+        return out.styled {
+            it.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cobblemarket auctionpeek ${auction.id}"))
+        }
+    }
+
+    /** 金色下划线的 [点击出价] 按钮：点击直达出价弹窗（`/cobblemarket auction <id> <币种>`） */
+    private fun auctionBidButton(auction: AuctionListing): Text {
+        val bidLabel = Text.translatable("cobblemarket.chat.bid_button").formatted(Formatting.GOLD, Formatting.UNDERLINE)
+        return Text.literal("").append(bidLabel)
+            .styled {
+                // ⚠ **只挂点击、不挂悬停**（2026-09-29 用户拍板）：悬停详情改由客户端的自绘悬浮窗给
+                //   （`ChatObjectPreview`）—— 原版那个灰框只能显示服务端拼的纯文本，长词条一行放不下、
+                //   精灵更是画不了图标。`buildAnnouncementHover` 暂时留着（万一居中方案要回退），
+                //   等用户验收后再决定删不删。
+                // ⚠ 指令末尾的**币种参数是 1.3.0 的 RP 功能**（1.2.1 上没有）—— 上浮时保留它
+                it.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cobblemarket auction ${auction.id} ${auction.currency.name}"))
+            }
+    }
+
+    /** 「拍品名 + [点击出价]」组合（上架播报里 clickableName 的位置） */
+    private fun auctionClickableName(auction: AuctionListing): Text =
+        Text.literal("").append(peekableAuctionName(auction)).append(auctionBidButton(auction))
 
     /** 全服播报新拍品：拍品名可悬停出大图（客户端指令 `/cobblemarket auctionpeek <id>` —— 点了不做事）、
      *  金色 [点击出价] 按钮点击直达出价弹窗（客户端指令 `/cobblemarket auction <id> <币种>`）。
@@ -1191,50 +1253,6 @@ object AuctionNetwork {
      *  找不到再换另一种（多一轮往返 + 等节流窗口），运气差就直接静默无反应。带币种则一次命中。
      *  客户端对多出来的这一段是容错的（悬停预览只取前两段，见 ChatObjectPreview）。 */
     private fun announceAuction(server: MinecraftServer, auction: AuctionListing) {
-        // 拍品名：`[` 名字 `]`（名字色由 speciesText 自带：精灵属性色 / 物品稀有度色）；闪光再加前置金★
-        // styled/append 只在 MutableText 上，speciesText 返回 Text，先包一层 literal 再摆平级段
-        // ⚠ 名字**不带下划线**：MC 里下划线的语义是「可点击」，而名字点了什么都不做（纯悬停出大图）。
-        // ⚠ 方括号与名字**平级**挂在空 literal 下 —— 带色的文字不能当父节点，否则名字会继承括号的灰色
-        //   （颜色写在段自己身上，见 CLAUDE.md「名字带色、陪衬文字不设色、段落平级」）
-        val baseName: Text = Text.literal("")
-            .append(Text.literal("[").formatted(Formatting.GRAY))
-            // 名字后跟「（昵称）」（没有昵称则原样）—— ⚠ 必须留在这一层里：
-            //   它连同方括号一起在下面 `peekableName` 的 clickEvent 覆盖范围内，鼠标停在昵称上照样出大图
-            .append(
-                com.shusheng.cobblemarket.util.PokemonNickname.withNickname(
-                    auction.speciesText(),
-                    com.shusheng.cobblemarket.util.PokemonNickname.fromNbt(auction.pokemonNbt)
-                )
-            )
-            .append(Text.literal("]").formatted(Formatting.GRAY))
-        val nameText = TypeTextColors.withShinyStar(baseName, auction.type == AuctionType.POKEMON && auction.shiny)
-        val bidLabel = Text.translatable("cobblemarket.chat.bid_button").formatted(Formatting.GOLD, Formatting.UNDERLINE)
-        // ⚠ 名字与按钮**各挂各的点击**，别再合并成一层：一层覆盖两段的话，名字就变成「点了会打开出价界面」
-        //   名字 = `/cobblemarket auctionpeek <id>` —— 客户端那条是个**空分支**（点了什么都不做），
-        //   唯一用途是让 `ChatObjectPreview` 顺着 clickEvent 认出「鼠标下是哪场拍卖」⇒ 悬停出大图。
-        //   ⚠ **不能删**：识别全靠它，删了名字就悬停不出大图了（真能点的那条挂在 [点击出价] 上）
-        val peekableName = Text.literal("")
-            .append(nameText)
-            // ⚠ 名字后面那个**空格也得挂上识别指令**：`ChatObjectPreview` 一碰到「没有 clickEvent 的字」
-            //   就立刻收起大图（`exitChat` ⇒ hoverId 归零、大图收起、叫声重排）⇒ 中间夹一个裸空格的话，
-            //   鼠标从名字往右挪到 [点击出价] 会**闪一下重出、并再叫一声**（2026-10-06 用户实测报出）。
-            //   挂名字这侧（点了不做事），真能点的仍然只有 [点击出价] —— 别挪到按钮那侧去扩大点击区
-            .append(Text.literal(" "))
-            .styled {
-                it.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cobblemarket auctionpeek ${auction.id}"))
-            }
-        val clickableBid = Text.literal("").append(bidLabel)
-            .styled {
-                // ⚠ **只挂点击、不挂悬停**（2026-09-29 用户拍板）：悬停详情改由客户端的自绘悬浮窗给
-                //   （`ChatObjectPreview`）—— 原版那个灰框只能显示服务端拼的纯文本，长词条一行放不下、
-                //   精灵更是画不了图标。`buildAnnouncementHover` 暂时留着（万一居中方案要回退），
-                //   等用户验收后再决定删不删。
-                // ⚠ 指令末尾的**币种参数是 1.3.0 的 RP 功能**（1.2.1 上没有）—— 上浮时保留它
-                it.withClickEvent(ClickEvent(ClickEvent.Action.RUN_COMMAND, "/cobblemarket auction ${auction.id} ${auction.currency.name}"))
-            }
-        val clickableName = Text.literal("")
-            .append(peekableName)
-            .append(clickableBid)
         // 金额与货币名恒金（聊天颜色模板）；主体蓝（2026-08-30 拍板），名字属性色/按钮/金额子样式优先于父级蓝
         // 金额 + 单位按**拍卖自己的币种**（主货币 ₽ / RP 图标，唯一落点在 CurrencyService.amountText）
         val priceText = CurrencyService.amountText(auction.startingPrice, auction.currency)
@@ -1242,7 +1260,14 @@ object AuctionNetwork {
         //   （中括号与尾空格：词条含中括号（与 [点击出价] 等惯例一致），空格由这里补）
         val msg = Text.translatable("cobblemarket.chat.auction_tag").formatted(Formatting.GOLD)
             .append(Text.literal(" "))
-            .append(Text.translatable("cobblemarket.chat.auction_announce", PlayerNameText.of(auction.sellerName), clickableName, priceText).formatted(Formatting.BLUE))
+            .append(
+                Text.translatable(
+                    "cobblemarket.chat.auction_announce",
+                    PlayerNameText.of(auction.sellerName),
+                    auctionClickableName(auction),
+                    priceText
+                ).formatted(Formatting.BLUE)
+            )
         server.playerManager.playerList.forEach { it.sendMessage(msg) }
         // 屏幕顶部的上架通知（用户 2026-10-07 定）：**只发给别人** —— 上架者自己不发（他知道自己刚做了什么）。
         // ⚠ 精灵那几个字段直接从 `extraData` 取，与庆祝动画同一套口径（见 CelebrationNetwork.sendFromEntry）——
@@ -1263,6 +1288,40 @@ object AuctionNetwork {
             ),
             exceptUuid = auction.sellerUuid
         )
+    }
+
+    /**
+     * 快结束全服聊天播报（2026-12-25）：按总时长比例由每秒扫描触发 —— 剩余 ≤ 1/2、≤ 1/5 时各一次
+     * （`AuctionState.pollEndingNotice` 保证每阶段只播一次，反狙击延长不重播；≤5 分钟短档位整场不播）。
+     * 发给全服在线玩家、**不含卖家**（他知道自己上架了什么）；有出价 →「当前价」、没人出价 →「起拍价」。
+     * 拍品名悬停大图 / [点击出价] 与上架播报共用 [peekableAuctionName] / [auctionBidButton]，两处画法一致。
+     */
+    private fun announceAuctionEnding(server: MinecraftServer, auction: AuctionListing, now: Long) {
+        val hasBid = auction.currentPrice > 0
+        val priceText = CurrencyService.amountText(
+            if (hasBid) auction.currentPrice else auction.startingPrice, auction.currency
+        )
+        // 剩余时间走统一入口（中英各自本地化；反狙击延长后的 endsAt 是实时的）
+        val remaining = com.shusheng.cobblemarket.util.RemainingTime.text(
+            auction.endsAt, "cobblemarket.auction.ending", now = now, localizedUnits = true
+        )
+        val msg = Text.translatable("cobblemarket.chat.auction_tag").formatted(Formatting.GOLD)
+            .append(Text.literal(" "))
+            .append(
+                Text.translatable(
+                    if (hasBid) "cobblemarket.chat.auction_ending_announce"
+                    else "cobblemarket.chat.auction_ending_announce_no_bid",
+                    PlayerNameText.of(auction.sellerName),
+                    // 名字后面跟的是普通文案（词条自带空格）⇒ 不带尾随空格（那个空格只用于紧接 [点击出价] 的连续悬停）
+                    peekableAuctionName(auction, trailingSpace = false),
+                    remaining,
+                    auctionBidButton(auction),
+                    priceText
+                ).formatted(Formatting.BLUE)
+            )
+        server.playerManager.playerList.forEach { p ->
+            if (p.uuid != auction.sellerUuid) p.sendMessage(msg)
+        }
     }
 
     /** 物品附魔词条行（提取逻辑共享 RecordDetail.enchantmentLevels）；

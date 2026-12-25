@@ -98,6 +98,11 @@ object CobbleMarketConfig {
         private set
     var auctionFeePercent: Double = 5.0
         private set
+    /** 拍卖时长档位规范化规则（2026-12-25）：每档 5~10080 分钟（5 分钟~7 天）、去重升序、最多 8 个（GUI 保存与读配置共用） */
+    private const val AUCTION_DURATION_MIN_MINUTES = 5
+    private const val AUCTION_DURATION_MAX_MINUTES = 10080
+    private const val AUCTION_DURATION_MAX_OPTIONS = 8
+
     var auctionDurationOptions: List<Int> = listOf(720, 1440, 2880, 4320) // 分钟制：12h/24h/48h/72h
         private set
     var auctionMinBidIncrement: Int = 100
@@ -849,15 +854,24 @@ object CobbleMarketConfig {
     fun setOverdueFreezeDays(v: Int) { overdueFreezeDays = v.coerceAtLeast(0) }
     fun setOverdueBadDebtDays(v: Int) { overdueBadDebtDays = v.coerceAtLeast(0) }
 
-    /** 拍卖时长选项（逗号分隔分钟，如 "720,1440"）；解析为空/全非法时保持旧值 */
+    /**
+     * 拍卖时长选项（逗号分隔分钟，如 "720,1440"）；解析为空/全非法时保持旧值。
+     * 2026-12-25 起自动规范化：每档钳制到 5~10080 分钟（5 分钟~7 天）、去重、升序、最多 8 个
+     * （[load] 读配置文件走同一套 [normalizeAuctionDurations] —— 别只改一边，手改 JSON 会绕过）。
+     */
     fun setAuctionDurationOptions(raw: String) {
-        val parsed = raw.split(',')
-            .mapNotNull { it.trim().toIntOrNull() }
-            .map { it.coerceAtLeast(1) }
+        val parsed = raw.split(',').mapNotNull { it.trim().toIntOrNull() }
         if (parsed.isNotEmpty()) {
-            auctionDurationOptions = parsed
+            auctionDurationOptions = normalizeAuctionDurations(parsed)
         }
     }
+
+    /** 时长档位规范化（GUI 保存 / 读配置共用）：钳制范围 → 去重 → 升序 → 取前 8 个 */
+    private fun normalizeAuctionDurations(values: List<Int>): List<Int> =
+        values.map { it.coerceIn(AUCTION_DURATION_MIN_MINUTES, AUCTION_DURATION_MAX_MINUTES) }
+            .distinct()
+            .sorted()
+            .take(AUCTION_DURATION_MAX_OPTIONS)
 
     /**
      * 读取配置文件。skipCurrency=true（/market reload 专用）时不应用货币字段、不重建货币 handler——
@@ -1062,8 +1076,9 @@ object CobbleMarketConfig {
                 pendingReturnRetentionDays = ((data["pendingReturnRetentionDays"] as? Double)?.toInt() ?: 30).coerceAtLeast(0) // 负数钳制为 0（永不清理）
                 auctionFeePercent = ((data["auctionFeePercent"] as? Double) ?: pokemonListingFeePercent).coerceIn(0.0, 100.0)
                 val rawDurations = (data["auctionDurationOptions"] as? List<*>)
-                    ?.mapNotNull { (it as? Number)?.toInt()?.coerceAtLeast(1) } // 0/负数 → 1 分钟（上架即到期无意义）
-                auctionDurationOptions = rawDurations?.takeIf { it.isNotEmpty() } ?: listOf(720, 1440, 2880, 4320)
+                    ?.mapNotNull { (it as? Number)?.toInt() }
+                auctionDurationOptions = rawDurations?.takeIf { it.isNotEmpty() }
+                    ?.let { normalizeAuctionDurations(it) } ?: listOf(720, 1440, 2880, 4320)
                 auctionMinBidIncrement = ((data["auctionMinBidIncrement"] as? Double)?.toInt() ?: 100).coerceAtLeast(1)
                 auctionAntiSnipeSeconds = ((data["auctionAntiSnipeSeconds"] as? Double)?.toInt() ?: 120).coerceAtLeast(0)
                 maxAuctionsPerPlayer = (data["maxAuctionsPerPlayer"] as? Double)?.toInt() ?: 3
@@ -1208,7 +1223,7 @@ object CobbleMarketConfig {
                 "listingDurationDays" to "上架过期天数 / Listing duration in days",
                 "pendingReturnRetentionDays" to "待领取退回保留天数（自进入退回列表起算）。超期未领取的退回将被永久删除，资产不保留！0 = 永不清理。/ Days to keep unclaimed returns (counted from entering the return list). Overdue unclaimed returns will be permanently DELETED with NO refund! 0 = keep forever.",
                 "auctionFeePercent" to "拍卖成交手续费百分比（0=免手续费）/ Auction fee percentage charged on final price (0=no fee)",
-                "auctionDurationOptions" to "拍卖时长档位（分钟）/ Auction duration options in minutes",
+                "auctionDurationOptions" to "拍卖时长档位（分钟，逗号分隔）：每档钳制到 5~10080 分钟（5 分钟~7 天）、去重升序、最多 8 个 / Auction duration options in minutes (comma-separated): each clamped to 5-10080 (5 min - 7 days), deduplicated and sorted, max 8",
                 "auctionMinBidIncrement" to "默认最低加价幅度（卖家上架时可自定，留空用此值）/ Default minimum bid increment (sellers may override per auction)",
                 "auctionAntiSnipeSeconds" to "反狙击延长秒数：结束前该窗口内的出价会把结束时间延长到该秒数（0=关闭）/ Anti-snipe extension in seconds: bids within this window extend the end time (0=off)",
                 "maxAuctionsPerPlayer" to "每个玩家同时进行的拍卖数量上限，精灵与物品合计（0=不限制）。玩家较多的服务器建议保持较小值，避免全服活跃拍卖总量过大导致服务器卡顿 / Max concurrent auctions per player, Pokémon and items combined (0=unlimited). On crowded servers keep this small to avoid server lag from too many active auctions",

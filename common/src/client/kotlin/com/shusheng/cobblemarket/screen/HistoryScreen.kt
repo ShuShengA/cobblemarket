@@ -1,5 +1,6 @@
 package com.shusheng.cobblemarket.screen
 
+import com.shusheng.cobblemarket.client.ItemSearchIndex
 import com.shusheng.cobblemarket.client.LoadState
 import com.shusheng.cobblemarket.client.amountUnitWidth
 import com.shusheng.cobblemarket.client.drawAmountWithUnit
@@ -21,6 +22,7 @@ import net.minecraft.client.gui.DrawContext
 import net.minecraft.util.Util
 import net.minecraft.client.gui.screen.Screen
 import net.minecraft.client.gui.widget.ButtonWidget
+import net.minecraft.client.gui.widget.TextFieldWidget
 import net.minecraft.text.Text
 import net.minecraft.util.Formatting
 import net.minecraft.util.Identifier
@@ -66,6 +68,10 @@ class HistoryScreen(
     private var scrollOffset = 0
     /** 鼠标当前悬停的行（-1 = 无）：行悬停态与悬停窗共用，每帧在 render 里重算 */
     private var hoveredRow = -1
+    /** 搜索框（2026-12-25，纯客户端本地过滤、不发网络请求）：玩家名 / 物品名 / 精灵名 */
+    private var searchField: TextFieldWidget? = null
+    /** 过滤后的列表（搜索词变化 / 数据到达时重建，render 每帧只读） */
+    private var filtered = listOf<HistoryEntry>()
 
     override fun init() {
         super.init()
@@ -104,6 +110,22 @@ class HistoryScreen(
             tooltip = Text.translatable("cobblemarket.gui.back")
         ))
 
+        // 搜索框（2026-12-25）：纯客户端本地过滤 —— 打开界面时服务端已把全部记录（≤500 条）发下来了，
+        // 打字不发任何网络请求。匹配口径同拍卖行：本地化显示名 / 原始 id / 玩家名 / 店名，大小写不敏感包含
+        val savedSearch = searchField?.text ?: ""
+        val field = TextFieldWidget(textRenderer, leftX + 2, SEARCH_Y, panelWidth - 4, 16, Text.literal(""))
+        field.setMaxLength(48)
+        field.setPlaceholder(TextUtil.fieldHint(field, "cobblemarket.history.search_hint", "cobblemarket.history.search_hint_short"))
+        field.setChangedListener {
+            scrollOffset = 0
+            rebuildFiltered()
+        }
+        searchField = field
+        addSelectableChild(field)
+        addDrawableChild(field)
+        field.text = savedSearch
+        rebuildFiltered()
+
         if (!requested) {
             if (shopId != null) sendToServer(RequestShopHistoryPayload(shopId, claimOnly, gachaOnly))
             else sendToServer(RequestHistoryPayload(showAll))
@@ -120,6 +142,28 @@ class HistoryScreen(
     fun onHistoryData(payload: HistoryDataPayload) {
         entries = payload.entries
         loadState.markLoaded()
+        rebuildFiltered()
+    }
+
+    /** 搜索词变化 / 数据到达时重建过滤缓存（render 每帧只读） */
+    private fun rebuildFiltered() {
+        val q = searchField?.text?.trim().orEmpty()
+        filtered = if (q.isEmpty()) entries else entries.filter { entryMatchesQuery(it, q) }
+    }
+
+    /**
+     * 一行是否命中搜索词：与拍卖行本地过滤同一口径（本地化显示名 + 原始 id + 玩家名，大小写不敏感的包含匹配）。
+     * 显示名直接复用行内渲染的 [speciesNameText] —— 行里看到的名字一定搜得到。
+     */
+    private fun entryMatchesQuery(e: HistoryEntry, q: String): Boolean {
+        if (speciesNameText(e).string.contains(q, ignoreCase = true)) return true
+        if (e.species.contains(q, ignoreCase = true)) return true
+        if (e.sellerName.contains(q, ignoreCase = true)) return true
+        if (e.buyerName.contains(q, ignoreCase = true)) return true
+        if (e.shopName.contains(q, ignoreCase = true)) return true
+        // 物品条目走搜索索引（默认名 / id / tooltip 关键词 / custom_name，与拍卖行 / 物品市场同一入口）
+        if (e.category == "ITEM" && ItemSearchIndex.entryMatches(e.species, e.displayNbt, q)) return true
+        return false
     }
 
     override fun renderBackground(context: DrawContext, mouseX: Int, mouseY: Int, delta: Float) {
@@ -132,31 +176,35 @@ class HistoryScreen(
             title.copy().formatted(Formatting.GOLD),
             width / 2, 14, 0xFFFFFF)
 
-        val startY = 48
+        // 列表起始 y 走 LIST_START_Y（搜索框占了一行，比原 48 下移）：渲染与滚轮两处同源
+        val startY = LIST_START_Y
         val rowHeight = 18
         val dateFormat = SimpleDateFormat("MM-dd HH:mm")
         val panelHalf = panelWidth / 2
-        // 按钮行与第一条记录之间的分割线（按钮底 34、列表顶 48 → 线在正中 41）
-        drawPanelDivider(context, width / 2, 41)
+        // 分割线在搜索框与列表之间（照精灵市场 / 物品市场：搜索框 y=44、分割线 64、列表 68）
+        drawPanelDivider(context, width / 2, DIVIDER_Y)
         // Bottom border is 16px tall; content should end before height-48
         val maxVisible = maxOf(3, (height - 48 - startY) / rowHeight)
 
-        scrollOffset = scrollOffset.coerceIn(0, maxOf(0, entries.size - maxVisible))
+        val shown = filtered
+        scrollOffset = scrollOffset.coerceIn(0, maxOf(0, shown.size - maxVisible))
 
-        if (entries.isEmpty()) {
-            // 商店记录模式用自己的空状态（2026-10-27）：出售记录不该说「暂无交易历史」
-            val emptyKey = when {
+        if (shown.isEmpty()) {
+            // 本来有记录但搜不到 → 专门的「没有匹配的记录」；本来没记录才走各模式自己的空态
+            // （商店记录模式用自己的空状态（2026-10-27）：出售记录不该说「暂无交易历史」）
+            val emptyKey = if (entries.isNotEmpty()) "cobblemarket.history.search_empty" else when {
                 shopId == null -> "cobblemarket.history.empty"
                 claimOnly -> "cobblemarket.shop_history.claim_empty"
                 gachaOnly -> "cobblemarket.shop_history.gacha_empty"
                 else -> "cobblemarket.shop_history.sale_empty"
             }
+            val textKey = if (entries.isNotEmpty()) emptyKey else loadState.emptyKey(emptyKey)
             context.drawCenteredTextWithShadow(textRenderer,
-                Text.translatable(loadState.emptyKey(emptyKey)).formatted(Formatting.GRAY),
+                Text.translatable(textKey).formatted(Formatting.GRAY),
                 width / 2, startY + 20, 0xFFFFFF)
         }
 
-        val visibleEntries = entries.drop(scrollOffset).take(maxVisible)
+        val visibleEntries = shown.drop(scrollOffset).take(maxVisible)
 
         // 悬停行：鼠标落在列表区域内才算（判据同权限管理界面：先框内、再除以行高）
         val listLeft = width / 2 - panelHalf
@@ -296,9 +344,9 @@ class HistoryScreen(
         }
 
         // Scroll indicator
-        if (entries.size > maxVisible) {
+        if (shown.size > maxVisible) {
             context.drawCenteredTextWithShadow(textRenderer,
-                "${scrollOffset + 1}-${minOf(scrollOffset + maxVisible, entries.size)} / ${entries.size}",
+                "${scrollOffset + 1}-${minOf(scrollOffset + maxVisible, shown.size)} / ${shown.size}",
                 width / 2, height - 49, 0x888888)
         }
     }
@@ -438,16 +486,34 @@ class HistoryScreen(
     private companion object {
         /** 中间段至少保留的像素宽（约 4 个汉字）：不够时优先截行尾的买家名，保精灵名 */
         const val MIDDLE_MIN_W = 40
+        /** 搜索框 y（照精灵市场 / 物品市场：表头行下方 44、高 16） */
+        const val SEARCH_Y = 44
+        /** 分割线 y：在搜索框（底 60）与列表（68）之间，照精灵市场 */
+        const val DIVIDER_Y = 64
+        /** 列表起始 y（原 48，搜索框占一行后 68）：渲染与滚轮两处同源，改它要一起看 */
+        const val LIST_START_Y = 68
+    }
+
+    /**
+     * 点击空白失焦（含 TextFieldWidget 的新界面必做）：不做的话点空白退不出输入状态，E 键会被输入框吃掉。
+     * 先记「点之前焦点在不在输入框」再交给 super —— 让点击先落到控件上（点输入框内部不能误清）。
+     */
+    override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
+        val wasInInput = focused != null && focused === searchField
+        val result = super.mouseClicked(mouseX, mouseY, button)
+        if (wasInInput && searchField?.isMouseOver(mouseX, mouseY) != true) {
+            focused = null
+        }
+        return result
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontalAmount: Double, verticalAmount: Double): Boolean {
         val rowHeight = 18
-        // ⚠ 第一个 48 = **列表起始 y**（与渲染处 `val startY = 48` 同源），第二个 = 底部预留。
-        //    2026-09-22 排查"滚动后最后一行看不见"时确认：这里与渲染处算式**一致**（都是 height-96），
-        //    所以没出问题 —— 但两处都是**写死的**，改 startY 时必须一起改。
+        // ⚠ 第一个参数 = **列表起始 y**（与渲染处 `val startY = LIST_START_Y` 同源），第二个 48 = 底部预留。
+        //    2026-09-22 排查"滚动后最后一行看不见"时确认：这里与渲染处算式必须是同一个 startY。
         //    （SellSelectScreen 就是在同款坑上栽的：滚轮写死 96、渲染用 startY=100，差 4px 就少一行）
-        val maxVisible = maxOf(3, (height - 48 - 48) / rowHeight)
-        scrollOffset = (scrollOffset - verticalAmount.toInt()).coerceIn(0, maxOf(0, entries.size - maxVisible))
+        val maxVisible = maxOf(3, (height - 48 - LIST_START_Y) / rowHeight)
+        scrollOffset = (scrollOffset - verticalAmount.toInt()).coerceIn(0, maxOf(0, filtered.size - maxVisible))
         return true
     }
 
