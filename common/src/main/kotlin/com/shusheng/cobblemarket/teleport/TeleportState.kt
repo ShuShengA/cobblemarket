@@ -254,6 +254,8 @@ class TeleportState private constructor() : PersistentState() {
                 e.putInt("cooldownSeconds", entry.cooldownSeconds)
                 // 申请者 uuid（2026-11-30 新键；空不写省空间，旧档缺键 = 服主创建的条目）
                 if (entry.ownerUuid.isNotEmpty()) e.putString("ownerUuid", entry.ownerUuid)
+                // 访问次数（2026-12-25 新键；0 不写省空间，旧档缺键 = 0）
+                if (entry.visitCount > 0) e.putInt("visitCount", entry.visitCount)
                 entryList.add(e)
             }
             tabNbt.put("entries", entryList)
@@ -329,7 +331,9 @@ class TeleportState private constructor() : PersistentState() {
                             cooldownSeconds = e.getInt("cooldownSeconds")
                                 .coerceIn(0, MAX_TELEPORT_COOLDOWN_SECONDS),
                             // 申请者 uuid（新键；旧档缺键 = 空 = 服主创建的条目）
-                            ownerUuid = e.getString("ownerUuid").take(64)
+                            ownerUuid = e.getString("ownerUuid").take(64),
+                            // 访问次数（2026-12-25 新键；读档容错：负数当 0，旧档缺键 = 0）
+                            visitCount = e.getInt("visitCount").coerceAtLeast(0)
                         )
                     } catch (ex: Exception) {
                         CobbleMarket.LOGGER.warn("Skipping corrupted teleport entry: {}", ex.message)

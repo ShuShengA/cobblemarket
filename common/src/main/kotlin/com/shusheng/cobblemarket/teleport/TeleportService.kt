@@ -47,7 +47,10 @@ object TeleportService {
     )
 
     /**
-     * 坐标传送的冷却起点，按「玩家 + 条目」各记各的（内存，不落盘；重启/换世界清空）。
+     * 坐标传送的**分类共用**冷却起点，按「玩家 + 分类 id」记（内存，不落盘；重启/换世界清空）。
+     * 2026-12-25 用户拍板：一个 tab 只有一个共用计时 —— 分类里任意一点使用都刷新它；
+     * 每个点只是「从上次使用起要等多久」不同：局部 > 0 用局部，否则用分类冷却
+     * （[effectiveTeleportCooldown]）。
      * ⚠ 指令条目在客户端拦截、服务端不知道那次“传送”，所以这里只服务坐标模式。
      */
     private val lastUse = ConcurrentHashMap<Pair<UUID, String>, Long>()
@@ -77,11 +80,12 @@ object TeleportService {
             return
         }
 
-        // 生效冷却（2026-12-25）：局部 > 0 优先，否则跟随分类冷却 ——
+        // 共用冷却（2026-12-25）：计时按「玩家 + 分类」共用（分类里任意一点的使用都刷新它）；
+        // 该点要等多久 = 生效冷却（局部 > 0 用局部，否则用分类冷却）——
         // 「还需 X 秒」的提示也按这个时长算（分全局 / 局部了，别搞混）
         val cooldown = effectiveTeleportCooldown(entry, ownerTab)
         if (cooldown > 0) {
-            val last = lastUse[player.uuid to entry.id]
+            val last = lastUse[player.uuid to entry.tabId]
             if (last != null) {
                 val left = last + cooldown * 1000L - System.currentTimeMillis()
                 if (left > 0) {
@@ -115,7 +119,14 @@ object TeleportService {
             return
         }
 
-        lastUse[player.uuid to entry.id] = System.currentTimeMillis()
+        // 刷新分类共用计时（任意一点的使用都算 —— 同分类其它点从这一刻起重新计）
+        lastUse[player.uuid to entry.tabId] = System.currentTimeMillis()
+        // 访问次数（2026-12-25）：坐标传送**成功**才 +1（冷却 / 校验拦下的都在上面 return 了）。
+        // 指令传送是客户端直接发指令、服务端看不见 ⇒ 这里统计不到
+        state.updateEntry(entry.id) {
+            it.copy(visitCount = if (it.visitCount < Int.MAX_VALUE) it.visitCount + 1 else it.visitCount)
+        }
+        PersistHelper.requestSave(player.server)
         player.sendMessage(
             Text.translatable("cobblemarket.teleport.teleported", displayName(entry))
                 .formatted(Formatting.GREEN),
@@ -370,8 +381,7 @@ object TeleportService {
             red(player, Text.translatable("cobblemarket.teleport.invalid_destination"))
             return false
         }
-        // 条目没了，它的冷却起点也一并丢掉（否则 lastUse 会留下永不回收的键）
-        lastUse.keys.removeAll { it.second == entryId }
+        // 冷却计时按分类共用（2026-12-25）⇒ 删条目不用清任何计时
         PersistHelper.requestSave(player.server)
         return true
     }
@@ -409,7 +419,7 @@ object TeleportService {
     /**
      * 编辑一个分类：改名 / 维度限制 / 分类冷却（[EditTeleportTabPayload.delete]=false）或删除（=true）。
      *
-     * - 删除 = **连同该分类里的所有传送点一起移除**（2026-11-27 用户要求），这些条目的冷却起点
+     * - 删除 = **连同该分类里的所有传送点一起移除**（2026-11-27 用户要求），该分类的**共用冷却计时**
      *   与**指向该分类的待审核申请**一并清掉（申请者走离线消息机制通知，在线即到、离线登录补发）
      * - 内置「维度传送」分类**不可删除** —— [TeleportState.ensureDefaults] 启动时会把缺失的
      *   dimensions tab 补回来，删了会在重启后以空分类复活，反而怪
@@ -427,15 +437,15 @@ object TeleportService {
             if (tab.id == DIMENSIONS_TAB_ID) {
                 return failure("cobblemarket.teleport.tab_cannot_delete")
             }
-            val entryIds = tab.entries.map { it.id }.toSet()
             state.removeTab(tab.id)
-            // 条目没了，它们的冷却起点也一并丢掉（同 removeEntry）
-            lastUse.keys.removeAll { it.second in entryIds }
+            // 分类没了，它的**共用冷却计时**一并丢掉（否则 lastUse 会留下永不回收的键）
+            lastUse.keys.removeAll { it.second == tab.id }
             // 指向该分类的待审核申请一并取消 —— 否则服主审核时才失败、申请者白等
             state.allApplications().filter { it.tabId == tab.id }.forEach { app ->
                 state.removeApplication(app.id)
-                // 与「拒绝」同口径：申请上传的图标文件一并删掉（同意时它才会留给条目）
-                if (app.iconFile.isNotBlank()) {
+                // 与「拒绝」同口径：只删该申请自己上传的图标（apply_<申请 id>.png）——
+                // 修改申请没传新图时 iconFile 沿用条目原图标，别删（2026-12-25）
+                if (app.iconFile == "apply_${app.id}.png") {
                     ConfigImage.delete(TeleportIconImage.ICON_DIR, app.iconFile)
                 }
                 notifyApplicantTabDeleted(player.server, app, displayTabName(tab))
@@ -591,6 +601,10 @@ object TeleportService {
             if (!ConfigImage.save(TeleportIconImage.ICON_DIR, iconFile, payload.iconBytes)) {
                 return failure("cobblemarket.teleport.icon_failed")
             }
+        } else if (editKind) {
+            // 修改申请没传新图 ⇒ 沿用目标条目当前图标（2026-12-25 修：原先留空，同意后图标变回默认；
+            // 申请带这个文件名只是为了让审核窗能显示「改后仍是这张图」，拒绝时不会删它 —— 见下方删除护栏）
+            iconFile = targetEntry?.iconFile.orEmpty()
         }
 
         val application = TeleportApplication(
@@ -710,7 +724,10 @@ object TeleportService {
                 // 目标条目的旧图标若是之前申请上传的 apply_ 图 → 替换后删掉，防服务端文件堆积；
                 // 服主手动配置的图标（iconFile 非 apply_ 前缀）不动
                 val oldIcon = target.iconFile
-                if (oldIcon.isNotBlank() && oldIcon != application.iconFile &&
+                // 图标：申请带了新图用新图；没带（没选新图 / 旧版本留下的空图标申请）沿用原图标
+                //（2026-12-25 修：原先直接写 application.iconFile，没传图的修改申请同意后图标变回默认）
+                val newIcon = application.iconFile.ifBlank { oldIcon }
+                if (oldIcon.isNotBlank() && oldIcon != newIcon &&
                     oldIcon.startsWith("apply_")
                 ) {
                     ConfigImage.delete(TeleportIconImage.ICON_DIR, oldIcon)
@@ -718,7 +735,7 @@ object TeleportService {
                 state.updateEntry(target.id) {
                     it.copy(
                         name = application.name,
-                        iconFile = application.iconFile,
+                        iconFile = newIcon,
                         mode = application.mode,
                         dimension = dimension,
                         x = x,
@@ -753,8 +770,10 @@ object TeleportService {
             }
         }
 
-        // 拒绝：上传的图标一并删掉（同意时文件保留给新条目，文件名不变）
-        if (!approve && application.iconFile.isNotBlank()) {
+        // 拒绝：**这次申请自己上传的**图标一并删掉（同意时文件保留给新条目，文件名不变）。
+        // ⚠ 只认 `apply_<申请 id>.png` —— 修改申请没传新图时 iconFile 沿用目标条目原图标，
+        //   不能当成申请件删掉（2026-12-25）
+        if (!approve && application.iconFile == "apply_${application.id}.png") {
             ConfigImage.delete(TeleportIconImage.ICON_DIR, application.iconFile)
         }
         state.removeApplication(applicationId)

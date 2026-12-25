@@ -51,7 +51,10 @@ class HistoryScreen(
     } ?: Text.translatable(if (showAll) "cobblemarket.history.all_title" else "cobblemarket.history.title")
 ) {
 
-    /** 画「卖家 → 买家」两段：全服历史与商店记录都要看到对方是谁 */
+    /**
+     * 是否画买家段：全服历史画「卖家 → 买家」；商店记录（[shopId] != null）行内只画「→ 买家名」
+     * （店名已在标题里，不重复；悬停窗仍画完整的「店名 → 买家名」）
+     */
     private val drawBuyer: Boolean get() = showAll || shopId != null
 
     private val panelWidth = 296
@@ -232,6 +235,11 @@ class HistoryScreen(
                             append(Text.literal(e.buyerName))
                             append(" → ")
                             append(sellerTextOf(e))
+                            append(" ")
+                        } else if (shopId != null) {
+                            // 商店记录界面（2026-12-25 用户拍板）：整页都是这一家店的记录（标题已带店名）
+                            // ⇒ 行内不再重复店名，只画「→ 买家名」；悬停窗仍画完整「店名 → 买家名」
+                            if (e.buyerName.isNotEmpty()) append(Text.literal("→ ${e.buyerName}"))
                             append(" ")
                         } else {
                             append(sellerTextOf(e))

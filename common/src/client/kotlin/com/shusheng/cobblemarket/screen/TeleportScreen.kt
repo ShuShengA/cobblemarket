@@ -28,6 +28,7 @@ import com.shusheng.cobblemarket.permission.MarketPermissions
 import com.shusheng.cobblemarket.platform.sendToServer
 import com.shusheng.cobblemarket.teleport.DEFAULT_ENTRY_IDS
 import com.shusheng.cobblemarket.teleport.DIMENSIONS_TAB_ID
+import com.shusheng.cobblemarket.teleport.effectiveTeleportCooldown
 import com.shusheng.cobblemarket.teleport.TELEPORT_APP_KIND_EDIT
 import com.shusheng.cobblemarket.teleport.TELEPORT_APP_KIND_NEW
 import com.shusheng.cobblemarket.teleport.MAX_TELEPORT_COOLDOWN_SECONDS
@@ -119,6 +120,12 @@ class TeleportScreen : Screen(Text.literal("")) {
 
     /** 当前页（每页 3 个；数据更新后 clamp） */
     private var page = 0
+    /**
+     * 「我的」筛选开关（2026-12-25 用户要求；右上角返回按钮左侧的按钮）：
+     * 开 = 只显示当前分类下**自己申请的**传送点（`ownerUuid` = 自己）。
+     * 切换分类保持选中；再点按钮取消 / 重新进入界面才重置（新实例默认 false）。
+     */
+    private var showMineOnly = false
     /** 新增成功后要跳到的条目 id（等广播数据到达后定位页码） */
     private var pendingFocusEntryId: String? = null
     /** 翻页箭头的命中矩形（渲染时填，点击时读） */
@@ -309,6 +316,9 @@ class TeleportScreen : Screen(Text.literal("")) {
             sendToServer(RequestPermissionSnapshotPayload())
             TeleportDataCache.requestRefresh()
             TeleportIconTextures.retryFailed()
+            // 申请列表快照：给标题栏「申请列表」按钮的红点用（服务端只回权限者，非权限者静默丢弃）
+            lastAppsRequestAt = loadStartedAt
+            TeleportDataCache.requestApplications()
         }
     }
 
@@ -330,8 +340,9 @@ class TeleportScreen : Screen(Text.literal("")) {
             TeleportDataCache.requestRefresh()
         }
 
-        // 申请列表还没到：同理补拉（只拉权限者能拉的列表）
-        if (appsOpen && !TeleportDataCache.applicationsLoaded &&
+        // 申请列表还没到：同理补拉（只拉权限者能拉的列表）。
+        // 2026-12-25：没打开列表也要拉 —— 标题栏「申请列表」按钮的红点靠这份快照（权限者才拉）
+        if ((appsOpen || canEdit()) && !TeleportDataCache.applicationsLoaded &&
             now - lastAppsRequestAt >= DATA_RETRY_MS
         ) {
             lastAppsRequestAt = now
@@ -367,7 +378,8 @@ class TeleportScreen : Screen(Text.literal("")) {
     private fun allEntries(): List<TeleportEntry> {
         val tab = currentTab() ?: return emptyList()
         if (tabDisabledHere(tab)) return emptyList()
-        return tab.entries
+        // 「我的」筛选（2026-12-25）：只看自己申请的条目（ownerUuid = 自己）；切 tab 保持
+        return if (showMineOnly) tab.entries.filter { isOwnEntry(it) } else tab.entries
     }
 
     /** 玩家**当前所在维度**是否被该分类禁用（与客户端隐藏 / 服务端拦截同一判据） */
@@ -454,6 +466,7 @@ class TeleportScreen : Screen(Text.literal("")) {
         )
 
         drawTitleButtons(context, mouseX, mouseY)
+        drawMineButton(context, mouseX, mouseY)
         drawTabs(context, mouseX, mouseY)
         drawContent(context, mouseX, mouseY)
         drawFooter(context, mouseX, mouseY)
@@ -484,6 +497,10 @@ class TeleportScreen : Screen(Text.literal("")) {
         // 返回按钮的悬停提示（与精灵市场返回按钮同一个词条）
         if (inRect(backButtonRect(), mouseX.toDouble(), mouseY.toDouble())) {
             drawTip(context, Text.translatable("cobblemarket.gui.back"), mouseX, mouseY)
+        }
+        // 「我的」筛选按钮的悬停提示
+        if (inRect(mineButtonRect(), mouseX.toDouble(), mouseY.toDouble())) {
+            drawTip(context, Text.translatable("cobblemarket.teleport.mine_tip"), mouseX, mouseY)
         }
 
         // 维度按钮的悬停窗：名称 + 状态（按钮上不再写文字）
@@ -546,6 +563,18 @@ class TeleportScreen : Screen(Text.literal("")) {
                     inRect(rect, mouseX.toDouble(), mouseY.toDouble()),
                     selected = false
                 )
+                // 「申请列表」按钮右上角红点（2026-12-25 用户要求）：申请 / 修改任一有待审核就亮，
+                // 与列表弹窗里两个 tab 的红点同一判据（applications 里按 kind 分）
+                if (kind == "applications" && TeleportDataCache.applications.isNotEmpty()) {
+                    val redDot = Identifier.of("cobblemarket", "textures/gui/icon/red_dot.png")
+                    context.matrices.push()
+                    context.matrices.translate(
+                        (rect[0] + rect[2] - 6).toDouble(), (rect[1] - 2).toDouble(), 0.0
+                    )
+                    context.matrices.scale(1f / 6f, 1f / 6f, 1f)
+                    context.drawTexture(redDot, 0, 0, 0f, 0f, 48, 48, 48, 48)
+                    context.matrices.pop()
+                }
             }
         }
         drawBackButton(context, mouseX, mouseY)
@@ -575,6 +604,7 @@ class TeleportScreen : Screen(Text.literal("")) {
         label: Text,
         hovered: Boolean,
         selected: Boolean,
+        textColor: Int = 0xFFFFFF,
     ) {
         val state = when {
             selected -> 2
@@ -584,7 +614,25 @@ class TeleportScreen : Screen(Text.literal("")) {
         drawNineSlice(context, BUTTON_TEXTURE, rect[0], rect[1], rect[2], rect[3], state, BUTTON_TEX_H)
         context.drawCenteredTextWithShadow(
             textRenderer, label,
-            rect[0] + rect[2] / 2, rect[1] + (rect[3] - 8) / 2, 0xFFFFFF
+            rect[0] + rect[2] / 2, rect[1] + (rect[3] - 8) / 2, textColor
+        )
+    }
+
+    /** 右上角「我的」筛选按钮（返回按钮左侧；2026-12-25 用户要求，参考精灵市场筛选里的「我的」） */
+    private fun mineButtonRect(): IntArray {
+        val back = backButtonRect()
+        val w = maxOf(36, textRenderer.getWidth(Text.translatable("cobblemarket.gui.mine")) + 12)
+        return intArrayOf(back[0] - 4 - w, back[1], w, back[3])
+    }
+
+    /** 画「我的」按钮：选中态 = 九宫格第三段 + 金字（与选中的分类 tab 同款） */
+    private fun drawMineButton(context: DrawContext, mouseX: Int, mouseY: Int) {
+        val rect = mineButtonRect()
+        drawTextButton(
+            context, rect, Text.translatable("cobblemarket.gui.mine"),
+            hovered = inRect(rect, mouseX.toDouble(), mouseY.toDouble()),
+            selected = showMineOnly,
+            textColor = if (showMineOnly) 0xFFD700 else 0xFFFFFF
         )
     }
 
@@ -750,6 +798,8 @@ class TeleportScreen : Screen(Text.literal("")) {
                 // 当前维度被该分类禁用 ⇒ 条目不画（见 [allEntries]），这里给出原因
                 tab != null && tabDisabledHere(tab) ->
                     Text.translatable("cobblemarket.teleport.tab_disabled_dimension")
+                // 「我的」筛选开着但当前分类没有自己申请的条目
+                showMineOnly -> Text.translatable("cobblemarket.teleport.empty_mine")
                 else -> Text.translatable("cobblemarket.teleport.empty")
             }
             context.drawCenteredTextWithShadow(
@@ -1309,6 +1359,14 @@ class TeleportScreen : Screen(Text.literal("")) {
         }
         if (button != 0) return true
 
+        // 「我的」筛选开关（2026-12-25）：切换只影响显示，不重置到别的 tab；再点取消
+        if (inRect(mineButtonRect(), mouseX, mouseY)) {
+            playButtonClickSound()
+            showMineOnly = !showMineOnly
+            page = 0
+            return true
+        }
+
         if (inRect(backButtonRect(), mouseX, mouseY)) {
             playButtonClickSound()
             returnToQuickShowcase()
@@ -1405,7 +1463,7 @@ class TeleportScreen : Screen(Text.literal("")) {
         when (entry.mode) {
             TeleportModes.COORDS -> {
                 playButtonClickSound()
-                TeleportDataCache.startCooldown(entry.id)
+                TeleportDataCache.startCooldown(entry.tabId)
                 sendToServer(UseTeleportPayload(entry.id))
                 client?.setScreen(null)
             }
@@ -1417,7 +1475,7 @@ class TeleportScreen : Screen(Text.literal("")) {
                     return
                 }
                 playButtonClickSound()
-                TeleportDataCache.startCooldown(entry.id)
+                TeleportDataCache.startCooldown(entry.tabId)
                 // ⚠ 与快捷指令完全同一条路：sendChatCommand（不是 sendCommand），权限由服务端判
                 client?.player?.networkHandler?.sendChatCommand(command)
                 client?.setScreen(null)
@@ -1482,7 +1540,8 @@ class TeleportScreen : Screen(Text.literal("")) {
         pendingNameText = if (entry.name.isNotBlank()) entry.name else entryName(entry).string
         pendingIconText = entry.iconFile
         pendingCommandText = entry.command
-        pendingCooldownText = entry.cooldownSeconds.toString()
+        // 局部冷却（2026-12-25）：没设（0）就留空 —— 空 = 跟随当前 tab 全局冷却（placeholder 显示）；别填 0
+        pendingCooldownText = if (entry.cooldownSeconds > 0) entry.cooldownSeconds.toString() else ""
         clearChosenIcon()
         targetTabListOpen = false
         targetTabScroll = 0
@@ -1508,7 +1567,8 @@ class TeleportScreen : Screen(Text.literal("")) {
         pendingNameText = ""
         pendingIconText = ""
         pendingCommandText = ""
-        pendingCooldownText = "0"
+        // 局部冷却留空 = 跟随当前 tab 全局冷却（2026-12-25；空输入保存为 0）
+        pendingCooldownText = ""
         clearChosenIcon()
         targetTabId = currentTab()?.id ?: DIMENSIONS_TAB_ID
         targetTabListOpen = false
@@ -1827,9 +1887,20 @@ class TeleportScreen : Screen(Text.literal("")) {
         )
         val inner = rect[2] - 4
         val tex = chosenIconTexture
+        // 玩家修改模式（2026-12-25）：没选新图时默认显示条目**当前图标**（上次提交 / 同意的那个），
+        // 而不是相册占位图；点相册重新选才算更换（服务端在没传新图时也会沿用原图标）
+        val currentIcon = if (tex == null && ownerEdit) {
+            editDraft?.entryId?.let { TeleportDataCache.findEntry(it) }?.iconFile
+                ?.takeIf { it.isNotBlank() }?.let { TeleportIconTextures.get(it) }
+        } else null
         if (tex != null) {
             drawTextureFit(
                 context, tex, chosenIconTexW, chosenIconTexH,
+                rect[0] + 2, rect[1] + 2, inner
+            )
+        } else if (currentIcon != null) {
+            drawTextureFit(
+                context, currentIcon.id, currentIcon.width, currentIcon.height,
                 rect[0] + 2, rect[1] + 2, inner
             )
         } else {
@@ -1840,8 +1911,11 @@ class TeleportScreen : Screen(Text.literal("")) {
             drawTip(
                 context,
                 Text.translatable(
-                    if (chosenIconBytes != null) "cobblemarket.teleport.icon_pick_tip_selected"
-                    else "cobblemarket.teleport.icon_choose"
+                    when {
+                        chosenIconBytes != null -> "cobblemarket.teleport.icon_pick_tip_selected"
+                        currentIcon != null -> "cobblemarket.teleport.icon_current_tip"
+                        else -> "cobblemarket.teleport.icon_choose"
+                    }
                 ),
                 mouseX, mouseY
             )
@@ -2384,10 +2458,13 @@ class TeleportScreen : Screen(Text.literal("")) {
         tabEditNameField = field
         addDrawableChild(field)
 
-        // 分类冷却（2026-12-25）：该分类下传送点的默认冷却，0 = 不启用。
+        // 分类冷却（2026-12-25）：该分类的**共用冷却**，0 = 不启用。
         // ⚠ 放在「维度限制」**上方**（用户要求）：放下方会被展开的维度列表盖住
+        // ⚠ 输入框起点按标签实际宽度让出来（英文「Tab cooldown」比中文长，写死 x+70 会压到标签上）
+        val cdLabelW = textRenderer.getWidth(Text.translatable("cobblemarket.teleport.cooldown_tab_label"))
+        val cdX = maxOf(x + 70, x + 10 + cdLabelW + 6)
         val cdField = TextFieldWidget(
-            textRenderer, x + 70, y + 58, (w - 80).coerceAtLeast(80), 16, Text.literal("")
+            textRenderer, cdX, y + 58, (x + w - 10 - cdX).coerceAtLeast(80), 16, Text.literal("")
         )
         cdField.setMaxLength(4)
         cdField.setTextPredicate { s -> s.all { it.isDigit() } }
@@ -2449,7 +2526,7 @@ class TeleportScreen : Screen(Text.literal("")) {
         )
         // 分类冷却行标签（2026-12-25；右邻输入框控件，由 super.render 画）
         context.drawTextWithShadow(
-            textRenderer, Text.translatable("cobblemarket.teleport.cooldown_label"),
+            textRenderer, Text.translatable("cobblemarket.teleport.cooldown_tab_label"),
             x + 10, y + 62, 0xFFFFFF
         )
         // 「维度限制」行标签（右邻是按钮控件，由 super.render 画）
@@ -3310,13 +3387,27 @@ class TeleportScreen : Screen(Text.literal("")) {
             if (entry.mode == TeleportModes.UNSET) "cobblemarket.teleport.not_set"
             else "cobblemarket.teleport.hint"
         val lines = mutableListOf(name, Text.translatable(statusKey).formatted(Formatting.GRAY))
-        // 冷却提示（2026-12-25）：局部 > 0 显示局部；否则分类冷却 > 0 时显示「跟随分类」
-        val tabCooldown = TeleportDataCache.tabs.firstOrNull { it.id == entry.tabId }?.cooldownSeconds ?: 0
-        if (entry.cooldownSeconds > 0) {
-            lines += Text.translatable("cobblemarket.teleport.cooldown_tip", entry.cooldownSeconds)
+        // 冷却提示（2026-12-25）：生效冷却（局部 > 0 用局部，否则用分类冷却），不标「跟随分类」后缀
+        //（用户 2026-12-25：不用加）；冷却中再追加红色「（剩余 X 秒）」，与聊天栏冷却提示同色
+        val tab = TeleportDataCache.tabs.firstOrNull { it.id == entry.tabId }
+        val cooldown = effectiveTeleportCooldown(entry, tab)
+        if (cooldown > 0) {
+            val remaining = TeleportDataCache.remainingSeconds(entry)
+            val baseLine = Text.translatable("cobblemarket.teleport.cooldown_tip", cooldown)
                 .formatted(Formatting.GRAY)
-        } else if (tabCooldown > 0) {
-            lines += Text.translatable("cobblemarket.teleport.cooldown_tip_follow", tabCooldown)
+            lines += if (remaining > 0) {
+                // 两段平级挂在临时根节点下（颜色各写自己身上，别让带色的当父节点）
+                Text.literal("").append(baseLine).append(
+                    Text.translatable("cobblemarket.teleport.cooldown_tip_remaining", remaining)
+                        .formatted(Formatting.RED)
+                )
+            } else {
+                baseLine
+            }
+        }
+        // 访问次数（2026-12-25）：始终在冷却行下面；指令传送服务端统计不到 ⇒ 指令条目不显示
+        if (entry.mode != TeleportModes.COMMAND) {
+            lines += Text.translatable("cobblemarket.teleport.visits_tip", entry.visitCount)
                 .formatted(Formatting.GRAY)
         }
         if (canEdit()) {

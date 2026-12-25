@@ -6,7 +6,14 @@
 
 ### Changes
 
-- New per-tab cooldown for position teleports: right-click a tab to set the default cooldown for all teleport points in it (0 = disabled); a teleport point's own cooldown still takes priority
+- New per-tab shared cooldown for position teleports: right-click a tab to set its cooldown (0 = disabled) — using any point in the tab puts the whole tab on cooldown; a teleport point's own cooldown decides how long that point has to wait (local takes priority)
+- Shop history screens (sale / claim / prize records) no longer repeat the shop name on every row (it is already in the title) and show just "→ player name"; the hover tooltip still shows the full info
+- Position teleport hover window now shows "Visits" (counts successful coordinate teleports; command teleports are not counted or shown)
+- New "Mine" filter button at the top-right of the position teleport screen: shows only teleport points you applied for in the current tab (stays on across tabs, click again to turn off, resets when reopening the screen)
+
+### Fixes
+
+- Fixed teleport point edit requests without a newly picked image resetting the icon to the default (the existing icon is kept now)
 
 ## 1.4.3 (released)
 

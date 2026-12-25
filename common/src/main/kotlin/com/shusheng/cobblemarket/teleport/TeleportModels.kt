@@ -74,19 +74,20 @@ data class TeleportTab(
      */
     val disabledDimensions: List<String> = emptyList(),
     /**
-     * **分类冷却**（秒；2026-12-25 用户要求）：该分类下所有传送点的**默认冷却**，
-     * 0 = 不启用，上限 [MAX_TELEPORT_COOLDOWN_SECONDS]。传送点自己的
-     * [TeleportEntry.cooldownSeconds] > 0 时优先用它（局部覆盖），为 0 时跟随这里 ——
-     * 生效口径统一走 [effectiveTeleportCooldown]。
+     * **分类冷却**（秒；2026-12-25 用户要求）：**该分类的共用冷却** —— 分类里任意传送点使用后，
+     * 计时按「玩家 + 分类」刷新，同分类的其它点从这一刻起重新计（服务端 / 客户端都是）。
+     * 每个点要等多久 = 它的**生效冷却**（[effectiveTeleportCooldown]：点自己的局部 > 0 优先，
+     * 否则用这里的分类冷却）；0 = 不启用，上限 [MAX_TELEPORT_COOLDOWN_SECONDS]。
      * 新 NBT 键 `cooldownSeconds`，旧档缺键 = 0（行为不变）。
      */
     val cooldownSeconds: Int = 0
 )
 
 /**
- * 一个传送点**实际生效**的冷却（秒）：局部（[TeleportEntry.cooldownSeconds] > 0）优先，
- * 否则跟随所属分类的 [TeleportTab.cooldownSeconds]。
- * 服务端判定（冷却 + 「还需 X 秒」提示）与客户端点击拦截 / 悬停窗共用这一口径。
+ * 一个传送点**实际生效**的冷却（秒）= 该点从「分类共用计时」起要等多久：
+ * 局部（[TeleportEntry.cooldownSeconds] > 0）优先，否则用所属分类的 [TeleportTab.cooldownSeconds]。
+ * 服务端判定（冷却 + 「还需 X 秒」提示）与客户端点击拦截 / 悬停窗共用这一口径；
+ * 计时本身是**按分类共用**的（见 [TeleportTab.cooldownSeconds]）。
  */
 fun effectiveTeleportCooldown(entry: TeleportEntry, tab: TeleportTab?): Int =
     if (entry.cooldownSeconds > 0) entry.cooldownSeconds else tab?.cooldownSeconds ?: 0
@@ -102,7 +103,7 @@ fun effectiveTeleportCooldown(entry: TeleportEntry, tab: TeleportTab?): Int =
  * [iconFile] 为空 = 用内置默认图标；否则是 `config/cobblemarket/teleport_icons/` 下的文件名。
  * [cooldownSeconds] 是**本条目自己的局部冷却**（> 0 覆盖所属分类的 [TeleportTab.cooldownSeconds]；
  * 0 = 跟随分类，上限 [MAX_TELEPORT_COOLDOWN_SECONDS]；2026-12-25 前 0 的语义是「不启用」）——
- * 服务端按「玩家 + 条目」各记各的，不使用不影响其它传送点。
+ * 它决定的是「这个点从分类共用计时起要等多久」（计时按分类共用，见 [effectiveTeleportCooldown]）。
  */
 data class TeleportEntry(
     val id: String,
@@ -123,7 +124,13 @@ data class TeleportEntry(
      * 提交「修改申请」（图标 / 名称 / 坐标，需重新审核）。空 = 服主 / 权限者创建的
      * 条目 —— 只有权限者能编辑。新 NBT 键 `ownerUuid`，旧档缺键 = 空（行为不变）。
      */
-    val ownerUuid: String = ""
+    val ownerUuid: String = "",
+    /**
+     * **访问次数**（2026-12-25 用户要求）：坐标传送**成功**一次 +1（全服累计；被冷却 / 校验拦下不算）。
+     * ⚠ 指令传送是客户端直接发指令执行，服务端看不见 ⇒ **不统计**（悬停窗对指令条目也不显示这行）。
+     * 新 NBT 键 `visitCount`，旧档缺键 = 0（行为不变）。
+     */
+    val visitCount: Int = 0
 )
 
 /**

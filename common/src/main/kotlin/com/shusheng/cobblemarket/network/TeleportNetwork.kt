@@ -804,6 +804,8 @@ private fun PacketByteBuf.writeTeleportEntry(entry: TeleportEntry) {
     writeInt(entry.cooldownSeconds)
     // 申请者 uuid（2026-11-30 末尾追加）
     writeString(entry.ownerUuid, MAX_TELEPORT_UUID_STRING_LENGTH)
+    // 访问次数（2026-12-25 末尾追加）
+    writeInt(entry.visitCount)
 }
 
 private fun PacketByteBuf.readTeleportEntry(tabId: String): TeleportEntry =
@@ -822,7 +824,9 @@ private fun PacketByteBuf.readTeleportEntry(tabId: String): TeleportEntry =
         command = readString(MAX_TELEPORT_COMMAND_LENGTH),
         cooldownSeconds = readInt().coerceIn(0, MAX_TELEPORT_COOLDOWN_SECONDS),
         // 申请者 uuid（2026-11-30 末尾追加；空 = 服主创建的条目）
-        ownerUuid = readString(MAX_TELEPORT_UUID_STRING_LENGTH)
+        ownerUuid = readString(MAX_TELEPORT_UUID_STRING_LENGTH),
+        // 访问次数（2026-12-25 末尾追加；负数当 0）
+        visitCount = readInt().coerceAtLeast(0)
     )
 
 private fun PacketByteBuf.writeTeleportApplication(app: TeleportApplication) {

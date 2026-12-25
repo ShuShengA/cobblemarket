@@ -14,9 +14,10 @@ import com.shusheng.cobblemarket.teleport.effectiveTeleportCooldown
  * 位置传送的客户端快照缓存（打开界面时拉一次，服务端编辑成功后会广播刷新）。
  *
  * - [revision] 单调：旧请求的回包（revision 更小）直接丢弃，不会把界面打回旧数据。
- * - [lastUseAt] 是**每个条目各自**的客户端冷却起点：冷却时长取**生效冷却**
- *   （[effectiveTeleportCooldown]：条目局部 > 0 优先，否则跟随所属分类的
- *   [TeleportTab.cooldownSeconds]）。坐标与指令模式在点击时都调 [startCooldown]。
+ * - [lastUseAt] 是**分类共用**的客户端冷却起点（2026-12-25）：按分类 id 记，分类里任意一点
+ *   使用都刷新它；该点要不要冷却 / 要等多久取**生效冷却**（[effectiveTeleportCooldown]：
+ *   条目局部 > 0 优先，否则跟随所属分类的 [TeleportTab.cooldownSeconds]）。
+ *   坐标与指令模式在点击时都调 [startCooldown]。
  *   ⚠ 指令模式走 `sendChatCommand`，服务端不知道这次“传送”；该冷却只是客户端 UX，
  *     坐标模式另有服务端兜底（改包也绕不过服务端的冷却判定）。
  */
@@ -39,7 +40,11 @@ object TeleportDataCache {
     var applicationsLoaded: Boolean = false
         private set
 
-    /** 条目 id → 上次点击时间（两种传送方式共用；只在内存，重连清空） */
+    /**
+     * 分类 id → 上次点击时间（**分类共用冷却**计时；2026-12-25 用户拍板：一个 tab 只有一个共用计时，
+     * 分类里任意一点使用都刷新它；每个点要等多久按各自的生效冷却算）。
+     * 只在内存，重连清空。
+     */
     private val lastUseAt = mutableMapOf<String, Long>()
 
     /**
@@ -78,17 +83,20 @@ object TeleportDataCache {
     fun entriesFor(tabId: String): List<TeleportEntry> =
         tabs.firstOrNull { it.id == tabId }?.entries ?: emptyList()
 
-    /** 两种传送方式共用：点击某个传送点后开始**它自己的**冷却 */
-    fun startCooldown(entryId: String) {
-        lastUseAt[entryId] = System.currentTimeMillis()
+    /** 两种传送方式共用：点击某点后刷新**所属分类的共用计时**（同分类其它点也重新计） */
+    fun startCooldown(tabId: String) {
+        lastUseAt[tabId] = System.currentTimeMillis()
     }
 
-    /** 该条目剩余冷却秒数（向上取整；0 = 不在冷却 / 没配冷却）。时长按**生效冷却**算（局部优先，否则分类） */
+    /**
+     * 该条目剩余冷却秒数（向上取整；0 = 不在冷却 / 没配冷却）。
+     * 计时看**分类共用**的上次使用时间，时长按该点**生效冷却**算（局部 > 0 优先，否则分类冷却）。
+     */
     fun remainingSeconds(entry: TeleportEntry): Int {
         val tab = tabs.firstOrNull { it.id == entry.tabId }
         val cooldown = effectiveTeleportCooldown(entry, tab)
         if (cooldown <= 0) return 0
-        val last = lastUseAt[entry.id] ?: return 0
+        val last = lastUseAt[entry.tabId] ?: return 0
         val left = last + cooldown * 1000L - System.currentTimeMillis()
         return if (left <= 0) 0 else ((left + 999) / 1000).toInt().coerceAtLeast(1)
     }
