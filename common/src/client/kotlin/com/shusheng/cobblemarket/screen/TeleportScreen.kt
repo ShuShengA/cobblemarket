@@ -183,6 +183,9 @@ class TeleportScreen : Screen(Text.literal("")) {
     private var editingTabId: String? = null
     private var tabEditNameText = ""
     private var tabEditNameField: TextFieldWidget? = null
+    /** 分类冷却草稿 + 输入框（2026-12-25：该分类下传送点的默认冷却，放在「维度限制」上方） */
+    private var tabEditCooldownText = ""
+    private var tabEditCooldownField: TextFieldWidget? = null
     /** 编辑窗的「删除」按钮（只有自定义分类有；内置「维度传送」不画） */
     private var tabDeleteButton: NineSliceButton? = null
     /** 这次分类编辑是不是删除操作（回包时据此决定要不要把选中分类切走） */
@@ -272,6 +275,7 @@ class TeleportScreen : Screen(Text.literal("")) {
         }
         if (tabEditOpen) {
             tabEditNameField?.let { tabEditNameText = it.text }
+            tabEditCooldownField?.let { tabEditCooldownText = it.text }
         }
         clearChildren()
         setFocused(null)
@@ -285,6 +289,7 @@ class TeleportScreen : Screen(Text.literal("")) {
         cooldownField = null
         tabNameField = null
         tabEditNameField = null
+        tabEditCooldownField = null
         tabDeleteButton = null
 
         layout()
@@ -1222,10 +1227,12 @@ class TeleportScreen : Screen(Text.literal("")) {
                 super.mouseClicked(mouseX, mouseY, button)
                 return true
             }
-            val wasInInput = tabEditNameField?.isMouseOver(mouseX, mouseY) == true
+            val wasInInput = tabEditNameField?.isMouseOver(mouseX, mouseY) == true ||
+                tabEditCooldownField?.isMouseOver(mouseX, mouseY) == true
             super.mouseClicked(mouseX, mouseY, button)
             if (button == 0 && !wasInInput) {
                 tabEditNameField?.setFocused(false)
+                tabEditCooldownField?.setFocused(false)
                 setFocused(null)
             }
             return true
@@ -2339,6 +2346,8 @@ class TeleportScreen : Screen(Text.literal("")) {
         //   别预填词条名再原样保存：那会把中文/英文写死进存档，切换语言也不变。
         //   内置分类留空 = 恢复默认名，placeholder 显示默认词条名。
         tabEditNameText = tab.name
+        // 分类冷却草稿（2026-12-25）：从当前分类拷贝
+        tabEditCooldownText = tab.cooldownSeconds.toString()
         // 维度限制草稿：从当前分类拷贝（保存时原样提交）
         tabEditDisabledDims.clear()
         tabEditDisabledDims.addAll(tab.disabledDimensions)
@@ -2356,6 +2365,7 @@ class TeleportScreen : Screen(Text.literal("")) {
         val h = rect[3]
         clearChildren()
         tabEditNameField = null
+        tabEditCooldownField = null
         tabDeleteButton = null
 
         val field = TextFieldWidget(
@@ -2373,6 +2383,19 @@ class TeleportScreen : Screen(Text.literal("")) {
         field.setChangedListener { tabEditNameText = it }
         tabEditNameField = field
         addDrawableChild(field)
+
+        // 分类冷却（2026-12-25）：该分类下传送点的默认冷却，0 = 不启用。
+        // ⚠ 放在「维度限制」**上方**（用户要求）：放下方会被展开的维度列表盖住
+        val cdField = TextFieldWidget(
+            textRenderer, x + 70, y + 58, (w - 80).coerceAtLeast(80), 16, Text.literal("")
+        )
+        cdField.setMaxLength(4)
+        cdField.setTextPredicate { s -> s.all { it.isDigit() } }
+        cdField.text = tabEditCooldownText
+        cdField.setPlaceholder(Text.translatable("cobblemarket.teleport.cooldown_tab_hint"))
+        cdField.setChangedListener { tabEditCooldownText = it }
+        tabEditCooldownField = cdField
+        addDrawableChild(cdField)
 
         // 「维度限制」按钮（2026-11-29）：点开多选面板（服务器所有维度，选中 = 该分类在这些
         // 维度下不可用）。按钮文字 = 已选数量 / 不限制
@@ -2424,10 +2447,15 @@ class TeleportScreen : Screen(Text.literal("")) {
             textRenderer, Text.translatable("cobblemarket.teleport.name_label"),
             x + 10, y + 40, 0xFFFFFF
         )
+        // 分类冷却行标签（2026-12-25；右邻输入框控件，由 super.render 画）
+        context.drawTextWithShadow(
+            textRenderer, Text.translatable("cobblemarket.teleport.cooldown_label"),
+            x + 10, y + 62, 0xFFFFFF
+        )
         // 「维度限制」行标签（右邻是按钮控件，由 super.render 画）
         context.drawTextWithShadow(
             textRenderer, Text.translatable("cobblemarket.teleport.dim_limit_label"),
-            x + 10, y + 62, 0xFFFFFF
+            x + 10, y + 84, 0xFFFFFF
         )
         super.render(context, mouseX, mouseY, 0f)
     }
@@ -2447,7 +2475,8 @@ class TeleportScreen : Screen(Text.literal("")) {
         )
         val btnX = rect[0] + 10 + labelW + 6
         val btnW = (rect[0] + rect[2] - 10 - btnX).coerceAtLeast(80)
-        return intArrayOf(btnX, rect[1] + 58, btnW, 16)
+        // 2026-12-25：上面多了一行「分类冷却」，维度限制行从 y+58 下移到 y+80
+        return intArrayOf(btnX, rect[1] + 80, btnW, 16)
     }
 
     private fun visibleDimRows(): Int = minOf(TeleportDataCache.worldIds.size, DIM_EDIT_LIST_ROWS)
@@ -2540,6 +2569,14 @@ class TeleportScreen : Screen(Text.literal("")) {
             red("cobblemarket.teleport.need_tab_name")
             return
         }
+        // 分类冷却（2026-12-25）：空 = 0（不启用），范围校验与服务端一致（0~3600）
+        val cooldownText = (tabEditCooldownField?.text ?: tabEditCooldownText).trim()
+        val cooldownSeconds = if (cooldownText.isEmpty()) 0 else cooldownText.toIntOrNull() ?: 0
+        if (cooldownSeconds !in 0..MAX_TELEPORT_COOLDOWN_SECONDS) {
+            playFailSound()
+            red("cobblemarket.teleport.cooldown_out_of_range")
+            return
+        }
         saving = true
         saveStartedAt = System.currentTimeMillis()
         saveButton?.active = false
@@ -2548,7 +2585,8 @@ class TeleportScreen : Screen(Text.literal("")) {
         sendToServer(
             EditTeleportTabPayload(
                 tabId, name, delete = false,
-                disabledDimensions = tabEditDisabledDims.toList()
+                disabledDimensions = tabEditDisabledDims.toList(),
+                cooldownSeconds = cooldownSeconds
             )
         )
     }
@@ -2571,11 +2609,13 @@ class TeleportScreen : Screen(Text.literal("")) {
         tabEditOpen = false
         editingTabId = null
         tabEditNameField = null
+        tabEditCooldownField = null
         saveButton = null
         cancelButton = null
         tabDeleteButton = null
         saving = false
         tabEditNameText = ""
+        tabEditCooldownText = ""
         pendingTabDelete = false
         tabEditDisabledDims.clear()
         dimEditListOpen = false
@@ -3270,8 +3310,13 @@ class TeleportScreen : Screen(Text.literal("")) {
             if (entry.mode == TeleportModes.UNSET) "cobblemarket.teleport.not_set"
             else "cobblemarket.teleport.hint"
         val lines = mutableListOf(name, Text.translatable(statusKey).formatted(Formatting.GRAY))
+        // 冷却提示（2026-12-25）：局部 > 0 显示局部；否则分类冷却 > 0 时显示「跟随分类」
+        val tabCooldown = TeleportDataCache.tabs.firstOrNull { it.id == entry.tabId }?.cooldownSeconds ?: 0
         if (entry.cooldownSeconds > 0) {
             lines += Text.translatable("cobblemarket.teleport.cooldown_tip", entry.cooldownSeconds)
+                .formatted(Formatting.GRAY)
+        } else if (tabCooldown > 0) {
+            lines += Text.translatable("cobblemarket.teleport.cooldown_tip_follow", tabCooldown)
                 .formatted(Formatting.GRAY)
         }
         if (canEdit()) {
@@ -3392,8 +3437,8 @@ class TeleportScreen : Screen(Text.literal("")) {
         /** 新增分类弹窗 */
         private const val TAB_ADD_DIALOG_W = 260
         private const val TAB_ADD_DIALOG_H = 120
-        /** 分类**编辑**弹窗更高：多一行「维度限制」（2026-11-29） */
-        private const val TAB_EDIT_DIALOG_H = 150
+        /** 分类**编辑**弹窗更高：多「维度限制」（2026-11-29）与「分类冷却」（2026-12-25）两行 */
+        private const val TAB_EDIT_DIALOG_H = 174
         /** 「维度限制」多选面板：行高与最多可见行（超出用滚轮） */
         private const val DIM_EDIT_ROW_H = 16
         private const val DIM_EDIT_LIST_ROWS = 4

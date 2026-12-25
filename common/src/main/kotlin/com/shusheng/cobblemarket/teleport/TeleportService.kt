@@ -77,7 +77,9 @@ object TeleportService {
             return
         }
 
-        val cooldown = entry.cooldownSeconds
+        // 生效冷却（2026-12-25）：局部 > 0 优先，否则跟随分类冷却 ——
+        // 「还需 X 秒」的提示也按这个时长算（分全局 / 局部了，别搞混）
+        val cooldown = effectiveTeleportCooldown(entry, ownerTab)
         if (cooldown > 0) {
             val last = lastUse[player.uuid to entry.id]
             if (last != null) {
@@ -405,7 +407,7 @@ object TeleportService {
     // ── 编辑分类（改名 / 删除） ──
 
     /**
-     * 编辑一个分类：改名（[EditTeleportTabPayload.delete]=false）或删除（=true）。
+     * 编辑一个分类：改名 / 维度限制 / 分类冷却（[EditTeleportTabPayload.delete]=false）或删除（=true）。
      *
      * - 删除 = **连同该分类里的所有传送点一起移除**（2026-11-27 用户要求），这些条目的冷却起点
      *   与**指向该分类的待审核申请**一并清掉（申请者走离线消息机制通知，在线即到、离线登录补发）
@@ -462,6 +464,11 @@ object TeleportService {
             .distinct()
             .take(MAX_TELEPORT_DISABLED_DIMENSIONS)
         state.setTabDisabledDimensions(tab.id, dims)
+        // 分类冷却（2026-12-25）：客户端已校验 0~3600，服务端重新 clamp（改包也塞不进超范围值）
+        state.setTabCooldown(
+            tab.id,
+            payload.cooldownSeconds.coerceIn(0, MAX_TELEPORT_COOLDOWN_SECONDS)
+        )
         PersistHelper.requestSave(player.server)
         // 文案用「已保存」而不是「已改名」：这次编辑可能只改了维度限制（2026-11-29 用户指出）
         return SaveOutcome(

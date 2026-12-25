@@ -140,6 +140,20 @@ class TeleportState private constructor() : PersistentState() {
     }
 
     /**
+     * 改一个 tab 的**分类冷却**（秒；0 = 不启用；2026-12-25 用户要求）。
+     * 已由 [TeleportService.editTab] clamp 到 0~[MAX_TELEPORT_COOLDOWN_SECONDS] 后传进来。
+     * 返回 false = tab 不存在。
+     */
+    fun setTabCooldown(tabId: String, seconds: Int): Boolean {
+        val index = tabs.indexOfFirst { it.id == tabId }
+        if (index < 0) return false
+        tabs[index] = tabs[index].copy(cooldownSeconds = seconds)
+        revision++
+        markDirty()
+        return true
+    }
+
+    /**
      * 删除一个 tab（**连同其中的全部条目**，2026-11-27 用户要求）。
      * 内置「维度传送」由 [TeleportService] 拦下（[ensureDefaults] 启动时会把它补回来），
      * 这里不做特判。返回 false = tab 不存在。
@@ -220,6 +234,8 @@ class TeleportState private constructor() : PersistentState() {
                 tab.disabledDimensions.forEach { dimsList.add(NbtString.of(it)) }
                 tabNbt.put("disabledDimensions", dimsList)
             }
+            // 分类冷却（2026-12-25 新键；0 不写省空间，旧档缺键 = 0）
+            if (tab.cooldownSeconds > 0) tabNbt.putInt("cooldownSeconds", tab.cooldownSeconds)
             val entryList = NbtList()
             tab.entries.forEach { entry ->
                 val e = NbtCompound()
@@ -337,7 +353,10 @@ class TeleportState private constructor() : PersistentState() {
                     id = tabId,
                     name = tabNbt.getString("name").take(MAX_TELEPORT_NAME_LENGTH),
                     entries = entries,
-                    disabledDimensions = disabled
+                    disabledDimensions = disabled,
+                    // 分类冷却（2026-12-25 新键；读档容错：clamp 到 0~上限，旧档缺键 = 0）
+                    cooldownSeconds = tabNbt.getInt("cooldownSeconds")
+                        .coerceIn(0, MAX_TELEPORT_COOLDOWN_SECONDS)
                 )
             } catch (ex: Exception) {
                 CobbleMarket.LOGGER.warn("Skipping corrupted teleport tab: {}", ex.message)

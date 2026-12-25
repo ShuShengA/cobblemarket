@@ -8,13 +8,15 @@ import com.shusheng.cobblemarket.platform.sendToServer
 import com.shusheng.cobblemarket.teleport.TeleportApplication
 import com.shusheng.cobblemarket.teleport.TeleportEntry
 import com.shusheng.cobblemarket.teleport.TeleportTab
+import com.shusheng.cobblemarket.teleport.effectiveTeleportCooldown
 
 /**
  * 位置传送的客户端快照缓存（打开界面时拉一次，服务端编辑成功后会广播刷新）。
  *
  * - [revision] 单调：旧请求的回包（revision 更小）直接丢弃，不会把界面打回旧数据。
- * - [lastUseAt] 是**每个条目各自**的客户端冷却起点：冷却时长取条目自己的
- *   [TeleportEntry.cooldownSeconds]（0 = 不启用）。坐标与指令模式在点击时都调 [startCooldown]。
+ * - [lastUseAt] 是**每个条目各自**的客户端冷却起点：冷却时长取**生效冷却**
+ *   （[effectiveTeleportCooldown]：条目局部 > 0 优先，否则跟随所属分类的
+ *   [TeleportTab.cooldownSeconds]）。坐标与指令模式在点击时都调 [startCooldown]。
  *   ⚠ 指令模式走 `sendChatCommand`，服务端不知道这次“传送”；该冷却只是客户端 UX，
  *     坐标模式另有服务端兜底（改包也绕不过服务端的冷却判定）。
  */
@@ -81,9 +83,10 @@ object TeleportDataCache {
         lastUseAt[entryId] = System.currentTimeMillis()
     }
 
-    /** 该条目剩余冷却秒数（向上取整；0 = 不在冷却 / 该条目没配冷却） */
+    /** 该条目剩余冷却秒数（向上取整；0 = 不在冷却 / 没配冷却）。时长按**生效冷却**算（局部优先，否则分类） */
     fun remainingSeconds(entry: TeleportEntry): Int {
-        val cooldown = entry.cooldownSeconds
+        val tab = tabs.firstOrNull { it.id == entry.tabId }
+        val cooldown = effectiveTeleportCooldown(entry, tab)
         if (cooldown <= 0) return 0
         val last = lastUseAt[entry.id] ?: return 0
         val left = last + cooldown * 1000L - System.currentTimeMillis()

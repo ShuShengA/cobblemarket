@@ -2,6 +2,12 @@
 
 ## 1.4.4 (in development, unreleased)
 
+⚠ **Client and server must be upgraded together** (this version changes network payloads).
+
+### Changes
+
+- New per-tab cooldown for position teleports: right-click a tab to set the default cooldown for all teleport points in it (0 = disabled); a teleport point's own cooldown still takes priority
+
 ## 1.4.3 (released)
 
 ⚠ **Client and server must be upgraded together** (this version changes network payloads).

@@ -72,8 +72,24 @@ data class TeleportTab(
      * 服务端 [TeleportService.usePosition] 也会拦截。空列表 = 不限制。
      * 新 NBT 键 `disabledDimensions`，旧档缺键 = 空（行为不变）。
      */
-    val disabledDimensions: List<String> = emptyList()
+    val disabledDimensions: List<String> = emptyList(),
+    /**
+     * **分类冷却**（秒；2026-12-25 用户要求）：该分类下所有传送点的**默认冷却**，
+     * 0 = 不启用，上限 [MAX_TELEPORT_COOLDOWN_SECONDS]。传送点自己的
+     * [TeleportEntry.cooldownSeconds] > 0 时优先用它（局部覆盖），为 0 时跟随这里 ——
+     * 生效口径统一走 [effectiveTeleportCooldown]。
+     * 新 NBT 键 `cooldownSeconds`，旧档缺键 = 0（行为不变）。
+     */
+    val cooldownSeconds: Int = 0
 )
+
+/**
+ * 一个传送点**实际生效**的冷却（秒）：局部（[TeleportEntry.cooldownSeconds] > 0）优先，
+ * 否则跟随所属分类的 [TeleportTab.cooldownSeconds]。
+ * 服务端判定（冷却 + 「还需 X 秒」提示）与客户端点击拦截 / 悬停窗共用这一口径。
+ */
+fun effectiveTeleportCooldown(entry: TeleportEntry, tab: TeleportTab?): Int =
+    if (entry.cooldownSeconds > 0) entry.cooldownSeconds else tab?.cooldownSeconds ?: 0
 
 /**
  * 一个传送按钮。
@@ -84,7 +100,8 @@ data class TeleportTab(
  * [mode] = [TeleportModes] 的 0/1/2；[dimension]/[x]/[y]/[z]/[yaw]/[pitch] 只在坐标模式使用，
  * [command] 只在指令模式使用（两者并存，切入另一种模式时不丢已有数据）。
  * [iconFile] 为空 = 用内置默认图标；否则是 `config/cobblemarket/teleport_icons/` 下的文件名。
- * [cooldownSeconds] 是**本条目自己的**冷却（0 = 不启用，上限 [MAX_TELEPORT_COOLDOWN_SECONDS]）——
+ * [cooldownSeconds] 是**本条目自己的局部冷却**（> 0 覆盖所属分类的 [TeleportTab.cooldownSeconds]；
+ * 0 = 跟随分类，上限 [MAX_TELEPORT_COOLDOWN_SECONDS]；2026-12-25 前 0 的语义是「不启用」）——
  * 服务端按「玩家 + 条目」各记各的，不使用不影响其它传送点。
  */
 data class TeleportEntry(

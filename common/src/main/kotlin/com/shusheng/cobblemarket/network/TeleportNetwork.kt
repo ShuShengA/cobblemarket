@@ -329,6 +329,12 @@ data class EditTeleportTabPayload(
      * 协议**末尾追加**字段；[delete] = true 时忽略。
      */
     val disabledDimensions: List<String> = emptyList(),
+    /**
+     * tab 的**分类冷却**（秒；2026-12-25 用户要求；0 = 不启用）：
+     * 该分类下传送点的默认冷却，传送点自己的局部冷却 > 0 时优先。
+     * 协议**末尾追加**字段（服务端重新 clamp）；[delete] = true 时忽略。
+     */
+    val cooldownSeconds: Int = 0,
 ) : CustomPayload {
     override fun getId() = ID
 
@@ -341,6 +347,7 @@ data class EditTeleportTabPayload(
                 b.writeBoolean(p.delete)
                 b.writeInt(p.disabledDimensions.size)
                 p.disabledDimensions.forEach { b.writeString(it, MAX_TELEPORT_DIMENSION_LENGTH) }
+                b.writeInt(p.cooldownSeconds)
             },
             { b ->
                 val tabId = b.readString(MAX_TELEPORT_ID_LENGTH)
@@ -352,7 +359,8 @@ data class EditTeleportTabPayload(
                 }
                 EditTeleportTabPayload(
                     tabId, name, delete,
-                    List(dimCount) { b.readString(MAX_TELEPORT_DIMENSION_LENGTH) }
+                    List(dimCount) { b.readString(MAX_TELEPORT_DIMENSION_LENGTH) },
+                    b.readInt()
                 )
             }
         )
@@ -762,6 +770,8 @@ private fun PacketByteBuf.writeTeleportTab(tab: TeleportTab) {
     // 禁用维度（2026-11-29）：末尾追加；空表 = 不限制
     writeInt(tab.disabledDimensions.size)
     tab.disabledDimensions.forEach { writeString(it, MAX_TELEPORT_DIMENSION_LENGTH) }
+    // 分类冷却（2026-12-25）：末尾追加
+    writeInt(tab.cooldownSeconds)
 }
 
 private fun PacketByteBuf.readTeleportTab(): TeleportTab {
@@ -777,7 +787,9 @@ private fun PacketByteBuf.readTeleportTab(): TeleportTab {
         throw IllegalArgumentException("teleport disabled dimension count out of range: $dimCount")
     }
     val disabled = List(dimCount) { readString(MAX_TELEPORT_DIMENSION_LENGTH) }
-    return TeleportTab(id, name, entries, disabled)
+    // 分类冷却（2026-12-25 末尾追加）
+    val cooldownSeconds = readInt().coerceIn(0, MAX_TELEPORT_COOLDOWN_SECONDS)
+    return TeleportTab(id, name, entries, disabled, cooldownSeconds)
 }
 
 private fun PacketByteBuf.writeTeleportEntry(entry: TeleportEntry) {
