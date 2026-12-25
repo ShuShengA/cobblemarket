@@ -3005,9 +3005,9 @@ class TeleportScreen : Screen(Text.literal("")) {
     /** 同意 / 拒绝：点完即关窗（结果由服务端聊天回执 + 列表广播体现；失败时条目仍在） */
     private fun reviewCurrentApplication(approve: Boolean) {
         val id = reviewAppId ?: return
-        // 只有「同意」播成功音（审核结果要等服务端回执，点击时先给反馈）；
+        // 审核结果要等服务端回执，点击时先给反馈：同意 = 成功音；拒绝 = 收起音（screen_close，0.5 档）。
         // ⚠ 拒绝不播 result_fail/fail —— fail 代表"操作失败"，用在这里语义不对（2026-11-27 用户指出）
-        if (approve) CobbleMarketClient.playResultSound(true)
+        if (approve) CobbleMarketClient.playResultSound(true) else CloseAnimation.playCloseSound()
         sendToServer(ReviewTeleportApplicationPayload(id, approve))
         closeReviewDialog()
     }
